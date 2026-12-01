@@ -185,23 +185,14 @@
           <div id="plausiWarnings"></div>
           <div id="activeSchurfArea"></div>
 
-          <!-- GPS & FOTOS JE SCHURF -->
+          <!-- FOTOS & AUTO-GPS JE SCHURF / TEILMENGE -->
           <div class="st-box" style="margin-top:12px;">
-            <h3 style="margin:0 0 10px; font-size:16px;" id="fotoSectionTitle">📸 Fotos &amp; GPS für Schurf 1</h3>
-            <div class="grid-3" style="margin-bottom:10px;">
-              <div>
-                <label class="st-label">GPS-Position (funktioniert offline):</label>
-                <button type="button" id="btnGetGps" class="st-btn st-btn-full">📍 GPS jetzt abrufen</button>
-              </div>
-              <div>
-                <label class="st-label" for="inpSchurfGps">GPS Schurf (Lat, Lon – für GIS-Karte):</label>
-                <input type="text" id="inpSchurfGps" placeholder="z. B. 46.892340, 15.263410" />
-              </div>
-              <div>
-                <label class="st-label" for="inpFotoBeschr">Bildunterschrift:</label>
-                <input type="text" id="inpFotoBeschr" />
-              </div>
+            <h3 style="margin:0 0 10px; font-size:16px;" id="fotoSectionTitle">📸 Fotos &amp; Auto-GPS für Schurf 1</h3>
+            <div style="margin-bottom:8px;">
+              <label class="st-label" for="inpFotoBeschr">Bildunterschrift:</label>
+              <input type="text" id="inpFotoBeschr" />
             </div>
+            <div id="autoGpsStatus" class="st-caption" style="margin:0 0 10px;">📍 GPS wird beim Fotografieren automatisch erfasst.</div>
 
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
               <button type="button" id="btnNativeCam" class="st-btn st-btn-primary">📷 Tablet-Kamera-App nutzen</button>
