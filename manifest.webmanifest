@@ -1,13 +1,17 @@
 {
+  "id": "/pruefbau-aussendienst/",
   "name": "PRÜFBAU Außendienst (Offline)",
-  "short_name": "PRÜFBAU Feld",
+  "short_name": "PRÜFBAU",
   "description": "Offline-Schurfdokumentation, Kamera mit Zoom & GPS für PRÜFBAU Baustoffprüfung",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
+  "launch_handler": {
+    "client_mode": ["focus-existing", "auto"]
+  },
   "orientation": "any",
-  "background_color": "#f1f5f9",
-  "theme_color": "#002B49",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     {
       "src": "./icon-192.png",
