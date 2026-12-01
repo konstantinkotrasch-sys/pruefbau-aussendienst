@@ -40,7 +40,7 @@ html, body {
   background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(6px);
   border-bottom: 1px solid var(--border-soft);
-  padding: 8px 14px;
+  padding: calc(max(24px, env(safe-area-inset-top, 0px)) + 6px) 14px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -103,7 +103,7 @@ html, body {
   background: var(--sidebar-bg);
   border-right: 1px solid var(--border-soft);
   z-index: 70;
-  padding: 16px 16px 32px;
+  padding: calc(max(24px, env(safe-area-inset-top, 0px)) + 12px) 16px 32px;
   overflow-y: auto;
   transform: translateX(-105%);
   transition: transform 0.2s ease;
