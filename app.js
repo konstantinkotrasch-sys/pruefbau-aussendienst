@@ -359,25 +359,138 @@
     "verunreinigtes Aushubmaterial / sonstiger Abfall",
   ];
   const GK95_S2127 = [16, 32, 63, 100, 150, 200, 250, 300];
-  const MATERIAL_OPT_S2127 = [
+  const MATERIAL_BASIS_S2127 = [
     "Bodenaushubmaterial",
     "Oberboden",
     "Technisches Schüttmaterial",
-    "Aushubmaterial mit kleiner 30 Volumsprozent mineralischen bodenfremden Bestandteilen",
-    "„sonstig verunreinigter Boden“",
+    "Sonstiges Aushubmaterial / Abfall",
+  ];
+  const MIN_ANTEIL_S2127 = ["keine", "≤ 5 Vol-%", "> 5 bis 30 Vol-%", "> 30 Vol-%"];
+  const MIN_MAT_S2127 = ["Beton", "Ziegel", "Keramik", "Asphalt", "Bauschutt", "Schlacke"];
+  const ORG_ANTEIL_S2127 = ["keine", "≤ 1 Vol-%", "> 1 bis 3 Vol-%", "> 3 Vol-%"];
+  const ORG_MAT_S2127 = ["Kunststoff", "Holz", "Papier", "Karton", "Wurzeln / Laub"];
+  const GERUCH_S2127 = ["unauffällig", "erdig / unauffällig", "leicht stechend nach KW / Mineralöl", "modrig / faulig / organisch", "Individuelle Eingabe"];
+  const KONTAM_STATUS_S2127 = [
+    "Keine Verunreinigung bekannt / offensichtlich / zu vermuten",
+    "Verunreinigung bekannt",
+    "Verunreinigung offensichtlich",
+    "Verunreinigung zu vermuten",
+  ];
+  const KONTAM_ARTEN_S2127 = [
+    "Mineralöl / Kohlenwasserstoffe (KW)",
+    "PAK / Teer / Asphalt",
+    "Schwermetalle",
+    "BTEX / LHKW (flüchtig – Methanol-Fläschchen!)",
+    "Sulfat / Bauschutt / Gips",
+    "Sonstige Kontamination",
   ];
 
-  function berechneS2127VorgabenJs(mengeT, bg, gk95) {
+  function bewerteMaterialQualitaetS2127Js(h) {
+    const matBasis = h.material_basis || "Bodenaushubmaterial";
+    const minA = h.min_anteil || "keine";
+    const minM = Array.isArray(h.min_material) ? h.min_material : [];
+    const orgA = h.org_anteil || "keine";
+    const orgM = Array.isArray(h.org_material) ? h.org_material : [];
+    const gerW = h.geruch_wahl || "unauffällig";
+    const gerF = String(h.geruch_freitext || "").trim();
+    const kontSt = h.kontamination_status || KONTAM_STATUS_S2127[0];
+    const kontArt = Array.isArray(h.kontamination_arten) ? h.kontamination_arten : [];
+    const kontTxt = String(h.kontamination_beschreibung || "").trim();
+
+    const gerEff = gerW === "Individuelle Eingabe" && gerF ? gerF : gerW;
+    const gerAuff = gerW !== "unauffällig" && gerW !== "erdig / unauffällig";
+    const minUeber5 = minA === "> 5 bis 30 Vol-%" || minA === "> 30 Vol-%";
+    const orgUeber1 = orgA === "> 1 bis 3 Vol-%" || orgA === "> 3 Vol-%";
+    const kontJa = kontSt !== KONTAM_STATUS_S2127[0];
+
+    const gruende = [];
+    if (matBasis === "Sonstiges Aushubmaterial / Abfall") gruende.push("Sonstiges Aushubmaterial / Abfall");
+    if (minUeber5) gruende.push(`Mineralische Fremdstoffe ${minA}${minM.length ? ` (${minM.join(", ")})` : ""} (> 5 Vol-%)`);
+    if (orgUeber1) gruende.push(`Organische Fremdstoffe ${orgA}${orgM.length ? ` (${orgM.join(", ")})` : ""} (> 1 Vol-%)`);
+    if (gerAuff) gruende.push(`Geruch: ${gerEff}`);
+    if (kontJa) {
+      const kd = [kontArt.join(", "), kontTxt].filter(Boolean).join(" – ");
+      gruende.push(`${kontSt}${kd ? ": " + kd : ""}`);
+    }
+
+    const istVerunreinigt = gruende.length > 0;
+    const maxBm = istVerunreinigt ? 200 : 500;
+    const bgText = istVerunreinigt
+      ? BEURTEILUNG_S2127[2]
+      : matBasis === "Technisches Schüttmaterial"
+        ? BEURTEILUNG_S2127[1]
+        : BEURTEILUNG_S2127[0];
+    let matText = "Bodenaushubmaterial";
+    if (!istVerunreinigt) {
+      if (matBasis === "Oberboden") matText = "Oberboden";
+      else if (matBasis === "Technisches Schüttmaterial") matText = "Technisches Schüttmaterial";
+    } else if (minA === "> 5 bis 30 Vol-%" && !orgUeber1 && !kontJa && !gerAuff) {
+      matText = "Aushubmaterial mit kleiner 30 Volumsprozent mineralischen bodenfremden Bestandteilen";
+    } else {
+      matText = "„sonstig verunreinigter Boden“";
+    }
+    const fr = [];
+    if (minA !== "keine") fr.push(`mineralisch ${minA}${minM.length ? ` (${minM.join(", ")})` : ""}`);
+    if (orgA !== "keine") fr.push(`organisch ${orgA}${orgM.length ? ` (${orgM.join(", ")})` : ""}`);
+    return {
+      ist_verunreinigt: istVerunreinigt,
+      gruende,
+      max_bm_t: maxBm,
+      max_sp_t: maxBm * 5,
+      beurteilungsgrundlage: bgText,
+      material_text: matText,
+      fremdstoffe_text: fr.length ? fr.join("; ") : "keine",
+      geruch_text: gerEff,
+    };
+  }
+
+  function berechneS2127VorgabenJs(mengeT, bg, gk95, maxBmOverride) {
     const masse = Math.max(0, Number(mengeT) || 0);
     const bgLow = String(bg || "").toLowerCase();
-    const maxBm = bgLow.includes("verunreinigt") && !bgLow.includes("nicht verunreinigt") ? 200 : 500;
-    const anzTm = masse <= 0 ? 1 : masse <= 25 ? 1 : Math.max(2, Math.ceil(masse / maxBm));
-    const bmJeTm = masse <= 0 ? maxBm : Math.max(1, Math.round(masse / anzTm));
+    const maxBm = maxBmOverride === 200 || maxBmOverride === 500
+      ? maxBmOverride
+      : (bgLow.includes("verunreinigt") && !bgLow.includes("nicht verunreinigt") ? 200 : 500);
+    let anzTm = 2;
+    let bmJeTm = maxBm;
+    if (masse <= 0) { anzTm = 2; bmJeTm = maxBm; }
+    else if (masse < maxBm) { anzTm = 2; bmJeTm = Math.max(1, Math.round(masse / 2)); }
+    else { anzTm = Math.max(2, Math.ceil(masse / maxBm)); bmJeTm = Math.max(1, Math.round(masse / anzTm)); }
     const gk = Math.max(1, parseInt(gk95, 10) || 63);
     const mSp = Math.round(Math.max(0.2, 0.06 * gk) * 100) / 100;
     const mQsp = Math.round(Math.max(2.0, mSp * 10) * 10) / 10;
     const anzSam = Math.max(1, Math.ceil(anzTm / 5));
-    return { max_bm_t: maxBm, anz_tm: anzTm, bm_je_tm_t: bmJeTm, anz_qsp: anzTm, qsp_je_tm: 1, masse_stichprobe_kg: mSp, anz_stichproben_je_qsp: 10, probemenge_qsp_kg: mQsp, anz_sammelproben: anzSam };
+    return { max_bm_t: maxBm, max_sp_t: maxBm * 5, anz_tm: anzTm, bm_je_tm_t: bmJeTm, anz_qsp: anzTm, qsp_je_tm: 1, masse_stichprobe_kg: mSp, anz_stichproben_je_qsp: 10, probemenge_qsp_kg: mQsp, anz_sammelproben: anzSam };
+  }
+
+  function synchronisiereSammelprobenJs(h, erzwinge) {
+    const tms = h.teilmengen || [];
+    if (!tms.length) return;
+    const minSp = Math.max(1, Math.ceil(tms.length / 5));
+    const alt = Array.isArray(h.analysen_liste) ? h.analysen_liste : [];
+    const ziel = erzwinge ? minSp : Math.max(minSp, alt.length);
+    const gesamtT = Number(h.menge_t || 2500);
+    const bmJeTm = Number(h.bm_je_tm_t || gesamtT / tms.length);
+    const gruppen = [];
+    if (ziel <= minSp) {
+      for (let i = 0; i < tms.length; i += 5) gruppen.push(tms.slice(i, i + 5));
+    } else {
+      const basis = Math.max(1, Math.floor(tms.length / ziel));
+      let pos = 0;
+      for (let si = 0; si < ziel; si++) {
+        if (si < ziel - 1 && pos < tms.length) { const take = Math.min(5, basis); gruppen.push(tms.slice(pos, pos + take)); pos += take; }
+        else { gruppen.push(tms.slice(pos)); pos = tms.length; }
+      }
+    }
+    let restT = gesamtT;
+    h.analysen_liste = gruppen.map((grp, si) => {
+      const prev = alt[si] || {};
+      const tmBer = grp.length ? (grp.length > 1 ? `${grp[0].tm_nr} bis ${grp[grp.length - 1].tm_nr}` : grp[0].tm_nr) : (prev.tm_bereich || `SP ${si + 1}`);
+      const qspS = grp.length ? grp.map((t) => t.qsp_nr).join(", ") : (prev.qsp_liste_str || "");
+      const mSp = grp.length ? (si === gruppen.length - 1 ? restT : Math.min(restT, Math.round(grp.length * bmJeTm))) : 0;
+      restT = Math.max(0, restT - mSp);
+      return { sp_nr: si + 1, sp_name: `SP ${si + 1}: ${tmBer}`, tm_bereich: tmBer, qsp_liste_str: qspS, menge_sp_t: mSp, labor_nr: prev.labor_nr || "" };
+    });
+    h.anz_sammelproben = h.analysen_liste.length;
   }
 
   function erzeugeTeilmengenJs(startNr, anzahl, tief, alt) {
@@ -397,12 +510,22 @@
     const vorg = berechneS2127VorgabenJs(2500, BEURTEILUNG_S2127[0], 63);
     const tms = erzeugeTeilmengenJs(startTm, vorg.anz_tm, "ca. 0,0 bis 3,0", []);
     const bez = tms.length > 1 ? `${tms[0].tm_nr} bis ${tms[tms.length - 1].tm_nr}` : tms[0].tm_nr;
-    return Object.assign({
+    const hObj = Object.assign({
       haufen_nr: idx,
       bezeichnung: bez,
       kubatur_m3: 1389,
       dichte_tm3: 1.8,
       menge_t: 2500,
+      material_basis: "Bodenaushubmaterial",
+      min_anteil: "keine",
+      min_material: [],
+      org_anteil: "keine",
+      org_material: [],
+      geruch_wahl: "unauffällig",
+      geruch_freitext: "",
+      kontamination_status: KONTAM_STATUS_S2127[0],
+      kontamination_arten: [],
+      kontamination_beschreibung: "",
       beurteilungsgrundlage: BEURTEILUNG_S2127[0],
       material: "Bodenaushubmaterial",
       bodenart: "Ton-Schluff-Sand-Kies-Gemisch",
@@ -425,8 +548,11 @@
       auffaelligkeiten: "keine",
       abweichungen: "keine",
       teilmengen: tms,
+      analysen_liste: [],
       labor_nr: "",
     }, vorg);
+    synchronisiereSammelprobenJs(hObj, true);
+    return hObj;
   }
 
   function istHaufenModus() {
@@ -1336,27 +1462,15 @@
     if (!aktivesProjekt) return;
     if (istHaufenModus()) {
       ensureHaufenListeAufProjekt();
-      const hl = aktivesProjekt.haufen_liste;
-      $("btnAddSchurf").textContent = "➕ Weiteren Haufen anlegen";
-      $("btnDelSchurf").textContent = "🗑️ Aktiven Haufen entfernen";
-      $("btnDelSchurf").disabled = hl.length <= 1;
-      $("schurfTabs").innerHTML = hl
-        .map((hf, idx) => {
-          const tags = new Set((hf.teilmengen || []).map((t) => t.tm_nr));
-          const fCnt = aktiveFotos.filter((f) => tags.has(f.schurf)).length;
-          const badge = fCnt ? ` | 📸 ${fCnt}` : "";
-          const cls = idx === aktivesProjekt.aktiver_haufen_idx ? "st-btn st-btn-primary" : "st-btn";
-          return `<button type="button" class="${cls}" data-sel-haufen="${idx}">⛰️ Haufen ${idx + 1}: ${escapeHtml(hf.bezeichnung)} (${hf.menge_t} t${badge})</button>`;
-        })
+      const h = aktivesProjekt.haufen_liste[aktivesProjekt.aktiver_haufen_idx];
+      if (!Array.isArray(h.analysen_liste) || !h.analysen_liste.length) synchronisiereSammelprobenJs(h, true);
+      const minSp = Math.max(1, Math.ceil((h.teilmengen || []).length / 5));
+      $("btnAddSchurf").textContent = "➕ Weitere Sammelprobe (SP) hinzufügen";
+      $("btnDelSchurf").textContent = "➖ Letzte Sammelprobe entfernen";
+      $("btnDelSchurf").disabled = h.analysen_liste.length <= minSp;
+      $("schurfTabs").innerHTML = h.analysen_liste
+        .map((sp, idx) => `<span class="pill" style="background:#f1f5f9; border:1px solid #cbd5e1; color:#0f172a;">🧪 <strong>${escapeHtml(sp.sp_name || `SP ${idx + 1}`)}</strong> · ca. ${sp.menge_sp_t || 0} t</span>`)
         .join("");
-      $("schurfTabs").querySelectorAll("[data-sel-haufen]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          aktivesProjekt.aktiver_haufen_idx = parseInt(btn.getAttribute("data-sel-haufen"), 10);
-          aktivesProjekt.aktive_tm_idx = 0;
-          scheduleLocalSave();
-          renderActiveSchurf();
-        });
-      });
       return;
     }
 
@@ -1427,58 +1541,101 @@
 
   function renderActiveHaufen() {
     ensureHaufenListeAufProjekt();
-    renderSchurfTabs();
-    $("plausiWarnings").innerHTML = "";
     const hi = aktivesProjekt.aktiver_haufen_idx;
     const h = aktivesProjekt.haufen_liste[hi];
-    const vorg = berechneS2127VorgabenJs(h.menge_t, h.beurteilungsgrundlage, h.gk95_mm);
+    const qual = bewerteMaterialQualitaetS2127Js(h);
+    h.beurteilungsgrundlage = qual.beurteilungsgrundlage;
+    h.material = qual.material_text;
+    h.fremdstoffe = qual.fremdstoffe_text;
+    h.geruch = qual.geruch_text;
+    const vorg = berechneS2127VorgabenJs(h.menge_t, qual.beurteilungsgrundlage, h.gk95_mm, qual.max_bm_t);
     Object.assign(h, vorg);
+    if (!Array.isArray(h.analysen_liste) || !h.analysen_liste.length) synchronisiereSammelprobenJs(h, true);
+    renderSchurfTabs();
+    $("plausiWarnings").innerHTML = "";
+
     const ti = aktivesProjekt.aktive_tm_idx;
     const tm = h.teilmengen[ti];
-
     $("fotoSectionTitle").textContent = `📸 Fotos & GPS für ${tm.tm_nr} (${tm.qsp_nr}) – ${h.bezeichnung}`;
     $("inpSchurfGps").value = tm.gps_text || "";
     $("inpFotoBeschr").value = `Material aus Teilmenge ${tm.tm_nr} (${tm.qsp_nr})`;
 
-    const bgOpts = BEURTEILUNG_S2127.map((b) => `<option value="${escapeHtml(b)}" ${h.beurteilungsgrundlage === b ? "selected" : ""}>${escapeHtml(b)}</option>`).join("");
+    const mbOpts = MATERIAL_BASIS_S2127.map((m) => `<option value="${escapeHtml(m)}" ${(h.material_basis || "Bodenaushubmaterial") === m ? "selected" : ""}>${escapeHtml(m)}</option>`).join("");
+    const minAOpts = MIN_ANTEIL_S2127.map((o) => `<option value="${escapeHtml(o)}" ${(h.min_anteil || "keine") === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("");
+    const orgAOpts = ORG_ANTEIL_S2127.map((o) => `<option value="${escapeHtml(o)}" ${(h.org_anteil || "keine") === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("");
+    const gerOpts = GERUCH_S2127.map((g) => `<option value="${escapeHtml(g)}" ${(h.geruch_wahl || "unauffällig") === g ? "selected" : ""}>${escapeHtml(g)}</option>`).join("");
+    const kontOpts = KONTAM_STATUS_S2127.map((k) => `<option value="${escapeHtml(k)}" ${(h.kontamination_status || KONTAM_STATUS_S2127[0]) === k ? "selected" : ""}>${escapeHtml(k)}</option>`).join("");
     const gkOpts = GK95_S2127.map((g) => `<option value="${g}" ${Number(h.gk95_mm) === g ? "selected" : ""}>${g} mm</option>`).join("");
-    const matOpts = MATERIAL_OPT_S2127.map((m) => `<option value="${escapeHtml(m)}" ${h.material === m ? "selected" : ""}>${escapeHtml(m)}</option>`).join("");
+
+    const minPills = MIN_MAT_S2127.map((m) => `<button type="button" class="multi-pill ${(h.min_material || []).includes(m) ? "aktiv" : ""}" data-hf-pill="min_material" data-val="${escapeHtml(m)}">${escapeHtml(m)}</button>`).join("");
+    const orgPills = ORG_MAT_S2127.map((m) => `<button type="button" class="multi-pill ${(h.org_material || []).includes(m) ? "aktiv" : ""}" data-hf-pill="org_material" data-val="${escapeHtml(m)}">${escapeHtml(m)}</button>`).join("");
+    const kontPills = KONTAM_ARTEN_S2127.map((m) => `<button type="button" class="multi-pill ${(h.kontamination_arten || []).includes(m) ? "aktiv" : ""}" data-hf-pill="kontamination_arten" data-val="${escapeHtml(m)}">${escapeHtml(m)}</button>`).join("");
+
+    const statusBanner = qual.ist_verunreinigt
+      ? `<div class="st-alert st-alert-warn" style="margin:10px 0; font-size:13px;">⚠️ <strong>ÖNORM S 2127 Pkt. 3.3 &amp; 4.3 – VERUNREINIGT:</strong> ${escapeHtml(qual.gruende.join(" · "))}<br/>→ Max. Beurteilungsmaßstab: <strong>200 t</strong> · <strong>max. 1.000 t je Sammelprobe</strong> (5 × 200 t)</div>`
+      : `<div class="st-alert st-alert-ok" style="margin:10px 0; font-size:13px;">✅ <strong>ÖNORM S 2127 Pkt. 3.3 &amp; 4.3 – NICHT VERUNREINIGT:</strong> anorg. ≤ 5 Vol-%, org. ≤ 1 Vol-%, keine Verunreinigung.<br/>→ Max. Beurteilungsmaßstab: <strong>500 t</strong> · <strong>max. 2.500 t je Sammelprobe</strong> (5 × 500 t)</div>`;
+
     const tmBtns = h.teilmengen
       .map((t, idx) => {
         const cnt = aktiveFotos.filter((f) => f.schurf === t.tm_nr).length;
+        const spTag = `SP ${Math.floor(idx / 5) + 1}`;
         const cls = idx === ti ? "st-btn st-btn-primary st-btn-sm" : "st-btn st-btn-sm";
-        return `<button type="button" class="${cls}" data-sel-tm="${idx}">🪣 ${escapeHtml(t.tm_nr)} / ${escapeHtml(t.qsp_nr)}${cnt ? ` | 📸 ${cnt}` : ""}</button>`;
+        return `<button type="button" class="${cls}" data-sel-tm="${idx}">🪣 ${escapeHtml(t.tm_nr)}/${escapeHtml(t.qsp_nr)} (${spTag}${cnt ? ` | 📸 ${cnt}` : ""})</button>`;
       })
       .join("");
 
     const area = $("activeSchurfArea");
     area.innerHTML = `
       <div class="st-box">
-        <div style="font-weight:700; font-size:15px; margin-bottom:10px;">⛰️ Aktives Haufwerk: Haufen ${hi + 1} – ${escapeHtml(h.bezeichnung)}</div>
+        <div style="font-weight:700; font-size:15px; margin-bottom:8px;">🔍 Schritt 1a: Materialqualität &amp; Verunreinigungs-Check (ÖNORM S 2127 Pkt. 3.3)</div>
+        <div class="grid-3">
+          <div><label class="st-label">Materialart:</label><select data-hf="material_basis">${mbOpts}</select></div>
+          <div><label class="st-label">Bodenart:</label><input type="text" value="${escapeHtml(h.bodenart)}" data-hf="bodenart" /></div>
+          <div><label class="st-label">Farbe:</label><input type="text" value="${escapeHtml(h.farbe)}" data-hf="farbe" /></div>
+        </div>
+        <div class="grid-2" style="margin-top:10px;">
+          <div>
+            <label class="st-label">Anorg./min. Fremdstoffe (Grenze 5 Vol-%):</label>
+            <select data-hf="min_anteil">${minAOpts}</select>
+            ${(h.min_anteil || "keine") !== "keine" ? `<div class="multi-pills">${minPills}</div>` : ""}
+          </div>
+          <div>
+            <label class="st-label">Organische Fremdstoffe (Grenze 1 Vol-%):</label>
+            <select data-hf="org_anteil">${orgAOpts}</select>
+            ${(h.org_anteil || "keine") !== "keine" ? `<div class="multi-pills">${orgPills}</div>` : ""}
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top:10px;">
+          <div>
+            <label class="st-label">Geruch:</label>
+            <select data-hf="geruch_wahl">${gerOpts}</select>
+            ${h.geruch_wahl === "Individuelle Eingabe" ? `<input type="text" style="margin-top:6px;" value="${escapeHtml(h.geruch_freitext || "")}" placeholder="Geruch beschreiben" data-hf="geruch_freitext" />` : ""}
+          </div>
+          <div>
+            <label class="st-label">Verunreinigung / Kontamination (Anhang A.2):</label>
+            <select data-hf="kontamination_status">${kontOpts}</select>
+          </div>
+        </div>
+        ${(h.kontamination_status || KONTAM_STATUS_S2127[0]) !== KONTAM_STATUS_S2127[0] ? `<div style="margin-top:8px;"><label class="st-label">Womit verunreinigt? (Verdachtsparameter):</label><div class="multi-pills">${kontPills}</div><input type="text" style="margin-top:6px;" value="${escapeHtml(h.kontamination_beschreibung || "")}" placeholder="Nähere Beschreibung der Verunreinigung" data-hf="kontamination_beschreibung" /></div>` : ""}
+        ${statusBanner}
+      </div>
+
+      <div class="st-box" style="margin-top:10px;">
+        <div style="font-weight:700; font-size:15px; margin-bottom:8px;">📐 Schritt 1b: Masse, Größtkorn &amp; Sammelproben (ÖNORM S 2127 Pkt. 4.3 &amp; 7.3.1)</div>
         <div class="grid-4">
-          <div><label class="st-label">Bezeichnung:</label><input type="text" value="${escapeHtml(h.bezeichnung)}" data-hf="bezeichnung" /></div>
           <div><label class="st-label">Kubatur [m³]:</label><input type="number" step="10" min="0" value="${h.kubatur_m3}" data-hf="kubatur_m3" /></div>
           <div><label class="st-label">Dichte [t/m³]:</label><input type="number" step="0.1" min="0.5" max="3" value="${h.dichte_tm3}" data-hf="dichte_tm3" /></div>
           <div><label class="st-label">Gesamtmasse [t]:</label><input type="number" step="50" min="1" value="${h.menge_t}" data-hf="menge_t" /></div>
-        </div>
-        <div class="grid-3" style="margin-top:10px;">
-          <div><label class="st-label">Beurteilungsgrundlage (S 2127):</label><select data-hf="beurteilungsgrundlage">${bgOpts}</select></div>
           <div><label class="st-label">Größtkorn GK95 [mm]:</label><select data-hf="gk95_mm">${gkOpts}</select></div>
-          <div><label class="st-label">Materialbeschreibung:</label><select data-hf="material">${matOpts}</select></div>
         </div>
-        <div class="st-alert st-alert-info" style="margin:10px 0; font-size:13px;">
-          📐 <strong>ÖNORM S 2127:</strong> Max. BM ${vorg.max_bm_t} t → <strong>${vorg.anz_tm} Teilmengen</strong> (je ca. ${vorg.bm_je_tm_t} t) · <strong>${vorg.anz_qsp} qSP</strong> (je ≥ ${String(vorg.probemenge_qsp_kg).replace(".", ",")} kg) · <strong>${vorg.anz_sammelproben} Sammelprobe(n)</strong>
-          <button type="button" id="btnAutoTmJs" class="st-btn st-btn-sm" style="margin-left:8px;">🔄 TM1..TM${vorg.anz_tm} aktualisieren</button>
-        </div>
-        <div class="grid-4">
-          <div><label class="st-label">Bodenart:</label><input type="text" value="${escapeHtml(h.bodenart)}" data-hf="bodenart" /></div>
-          <div><label class="st-label">Farbe:</label><input type="text" value="${escapeHtml(h.farbe)}" data-hf="farbe" /></div>
-          <div><label class="st-label">Geruch:</label><input type="text" value="${escapeHtml(h.geruch)}" data-hf="geruch" /></div>
-          <div><label class="st-label">Fremdstoffe [Vol-%]:</label><input type="text" value="${escapeHtml(h.fremdstoffe)}" data-hf="fremdstoffe" /></div>
+        <div class="st-alert st-alert-info" style="margin:10px 0 0; font-size:13px;">
+          📊 <strong>${vorg.anz_tm} Teilmengen</strong> (à ca. ${vorg.bm_je_tm_t} t) · <strong>${vorg.anz_qsp} qSP</strong> (je ≥ ${String(vorg.probemenge_qsp_kg).replace(".", ",")} kg) · mind. <strong>${vorg.anz_sammelproben} Sammelprobe(n)</strong> (max. ${vorg.max_sp_t} t je SP)
+          <button type="button" id="btnAutoTmJs" class="st-btn st-btn-sm st-btn-primary" style="margin-left:8px;">🔄 TM1..TM${vorg.anz_tm} &amp; Sammelproben berechnen</button>
         </div>
       </div>
+
       <div class="st-box" style="margin-top:10px;">
-        <div style="font-weight:700; font-size:14px; margin-bottom:8px;">🪣 Aktive Teilmenge wählen (${h.teilmengen.length} Teilmengen):</div>
+        <div style="font-weight:700; font-size:14px; margin-bottom:8px;">🪣 Schritt 1c: Teilmengen / qSP (${h.teilmengen.length} Teilmengen):</div>
         <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">${tmBtns}</div>
         <div class="grid-3">
           <div><label class="st-label">Tiefenstufe ${escapeHtml(tm.tm_nr)} [m]:</label><input type="text" value="${escapeHtml(tm.tiefenstufe || "")}" data-tm="tiefenstufe" /></div>
@@ -1508,8 +1665,20 @@
         } else {
           h[f] = el.value;
           scheduleLocalSave();
-          if (f === "beurteilungsgrundlage") renderActiveHaufen();
+          if (["material_basis", "min_anteil", "org_anteil", "geruch_wahl", "kontamination_status"].includes(f)) renderActiveHaufen();
         }
+      });
+    });
+
+    area.querySelectorAll("[data-hf-pill]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const field = btn.getAttribute("data-hf-pill");
+        const val = btn.getAttribute("data-val");
+        if (!Array.isArray(h[field])) h[field] = [];
+        const pos = h[field].indexOf(val);
+        if (pos >= 0) h[field].splice(pos, 1); else h[field].push(val);
+        scheduleLocalSave();
+        renderActiveHaufen();
       });
     });
 
@@ -1531,15 +1700,9 @@
     const btnAutoTm = $("btnAutoTmJs");
     if (btnAutoTm) {
       btnAutoTm.addEventListener("click", () => {
-        let startNr = 1;
-        for (let pi = 0; pi < hi; pi++) {
-          for (const prevTm of aktivesProjekt.haufen_liste[pi].teilmengen || []) {
-            const m = String(prevTm.tm_nr || "").match(/(\d+)/);
-            if (m) startNr = Math.max(startNr, parseInt(m[1], 10) + 1);
-          }
-        }
-        h.teilmengen = erzeugeTeilmengenJs(startNr, vorg.anz_tm, h.tiefenstufe_gesamt, h.teilmengen);
+        h.teilmengen = erzeugeTeilmengenJs(1, vorg.anz_tm, h.tiefenstufe_gesamt, h.teilmengen);
         h.bezeichnung = h.teilmengen.length > 1 ? `${h.teilmengen[0].tm_nr} bis ${h.teilmengen[h.teilmengen.length - 1].tm_nr}` : h.teilmengen[0].tm_nr;
+        synchronisiereSammelprobenJs(h, true);
         aktivesProjekt.aktive_tm_idx = 0;
         scheduleLocalSave();
         renderActiveHaufen();
@@ -1922,21 +2085,16 @@
     bindField("inpBauherr", "bauherr_name");
     bindField("inpAnfallsort", "anfallsort_plz_ort");
 
-    // Schürfe / Haufen
+    // Schürfe / Sammelproben
     $("btnAddSchurf").addEventListener("click", () => {
       if (!aktivesProjekt) return;
       if (istHaufenModus()) {
         ensureHaufenListeAufProjekt();
-        let maxTm = 0;
-        for (const hf of aktivesProjekt.haufen_liste) {
-          for (const t of hf.teilmengen || []) {
-            const m = String(t.tm_nr || "").match(/(\d+)/);
-            if (m) maxTm = Math.max(maxTm, parseInt(m[1], 10));
-          }
-        }
-        aktivesProjekt.haufen_liste.push(erzeugeDefaultHaufenJs(aktivesProjekt.haufen_liste.length + 1, maxTm + 1));
-        aktivesProjekt.aktiver_haufen_idx = aktivesProjekt.haufen_liste.length - 1;
-        aktivesProjekt.aktive_tm_idx = 0;
+        const h = aktivesProjekt.haufen_liste[aktivesProjekt.aktiver_haufen_idx];
+        if (!Array.isArray(h.analysen_liste)) h.analysen_liste = [];
+        const nr = h.analysen_liste.length + 1;
+        h.analysen_liste.push({ sp_nr: nr, sp_name: `SP ${nr}: Zusätzliche Sammelprobe`, tm_bereich: `SP ${nr}`, qsp_liste_str: "", menge_sp_t: 0, labor_nr: "" });
+        h.anz_sammelproben = h.analysen_liste.length;
         scheduleLocalSave();
         renderActiveSchurf();
         return;
@@ -1956,10 +2114,11 @@
     $("btnDelSchurf").addEventListener("click", () => {
       if (!aktivesProjekt) return;
       if (istHaufenModus()) {
-        if (aktivesProjekt.haufen_liste.length <= 1) return;
-        aktivesProjekt.haufen_liste.splice(aktivesProjekt.aktiver_haufen_idx, 1);
-        if (aktivesProjekt.aktiver_haufen_idx >= aktivesProjekt.haufen_liste.length) aktivesProjekt.aktiver_haufen_idx = aktivesProjekt.haufen_liste.length - 1;
-        aktivesProjekt.aktive_tm_idx = 0;
+        const h = aktivesProjekt.haufen_liste[aktivesProjekt.aktiver_haufen_idx];
+        const minSp = Math.max(1, Math.ceil((h.teilmengen || []).length / 5));
+        if (!Array.isArray(h.analysen_liste) || h.analysen_liste.length <= minSp) return;
+        h.analysen_liste.pop();
+        h.anz_sammelproben = h.analysen_liste.length;
         scheduleLocalSave();
         renderActiveSchurf();
         return;
