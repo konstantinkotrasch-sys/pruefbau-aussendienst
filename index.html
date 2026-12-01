@@ -113,16 +113,16 @@
       <!-- 2a) VERFAHRENSAUSWAHL ("WAS WIRD BEPROBT?") -->
       <div id="subViewVerfahren" class="hidden">
         <h2 class="st-subheader">🌱 2. Umweltanalytik – Was wird beprobt?</h2>
-        <div class="st-caption">Wähle zuerst das passende Probenahme- bzw. Prüfverfahren. Im Offline-Modus ist „Vor Aushub (In-situ)“ vollständig inklusive Kamera, Zoom & GPS nutzbar.</div>
+        <div class="st-caption">Wähle zuerst das passende Probenahme- bzw. Prüfverfahren. Im Offline-Modus sind „Vor Aushub (In-situ)“ und „Nach Aushub / Haufwerk (S 2127)“ vollständig inklusive Kamera, Zoom &amp; GPS nutzbar.</div>
         <div class="grid-3" id="verfahrenGrid"></div>
       </div>
 
-      <!-- 2b) VOR AUSHUB (IN-SITU) – 1:1 WIE MODUL_UMWELT.PY -->
+      <!-- 2b) VOR AUSHUB (S 2126) & NACH AUSHUB / HAUFWERK (S 2127) -->
       <div id="subViewS2126" class="hidden">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
           <div>
-            <h2 class="st-subheader" style="margin:0;">⛏️ Umweltanalytik – Vor Aushub (In-situ)</h2>
-            <div class="st-caption" style="margin:2px 0 0;">Norm / Verfahren: <strong>ÖNORM S 2126 | UV 1.2 | DVO 2008 &amp; BAWP 2023</strong></div>
+            <h2 class="st-subheader" id="procTitle" style="margin:0;">⛏️ Umweltanalytik – Vor Aushub (In-situ)</h2>
+            <div class="st-caption" id="procNorm" style="margin:2px 0 0;">Norm / Verfahren: <strong>ÖNORM S 2126 | UV 1.2 | DVO 2008 &amp; BAWP 2023</strong></div>
           </div>
           <button type="button" id="btnSwitchVerfahren" class="st-btn">⬅️ Verfahren wechseln</button>
         </div>
@@ -153,9 +153,9 @@
         <!-- AB HIER ERST SICHTBAR WENN BAUVORHABEN AUSGEFÜLLT -->
         <div id="s2126UnlockedArea" class="hidden">
           <hr class="st-divider" />
-          <h2 class="st-subheader">🪨 1. Schurfdokumentation, Auto-Formular C, Direkt-Kamera &amp; GIS-Lageplan</h2>
+          <h2 class="st-subheader" id="sec1Heading">🪨 1. Schurfdokumentation, Auto-Formular C, Direkt-Kamera &amp; GIS-Lageplan</h2>
 
-          <details class="st-expander">
+          <details class="st-expander" id="s2126BasisDetails">
             <summary>📐 Basisdaten für automatische Formulare C (Aushubfläche, Vorgabe Gesamtmasse, Dichte &amp; Aushubkategorien)</summary>
             <div class="st-expander-body">
               <div class="grid-3">

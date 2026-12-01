@@ -63,8 +63,8 @@
       icon: "⛰️",
       titel: "Nach Aushub / Haufwerk",
       norm: "ÖNORM S 2127 | UV 1.3 | DVO 2008 & BAWP 2023",
-      beschreibung: "Beprobung von ausgehobenem Material auf Haufwerken, Teilmengen, Fotos & Haufen-Beilage.",
-      aktiv: false,
+      beschreibung: "Haufwerk- & Teilmengen-Berechnung (S 2127), Direkt-Kamera mit Zoom & Offline-GPS. Nach Sync im Firmen-WLAN direkt bereit für NIEVELT & 1:1 Haufen-Word-Bericht.",
+      aktiv: true,
     },
     {
       id: "bankett_rvs",
@@ -330,6 +330,10 @@
       auffaelligkeiten_text: "---",
       abweichungen_plan_text: "---",
       aktiver_schurf_idx: 0,
+      aktives_umwelt_verfahren: aktivesVerfahren || "s2126_vor_aushub",
+      aktiver_haufen_idx: 0,
+      aktive_tm_idx: 0,
+      haufen_liste: [erzeugeDefaultHaufenJs(1, 1)],
       schuerfe_struktur: [
         {
           schurf_nr: 1,
@@ -347,6 +351,112 @@
       fotoCount: 0,
       persisted: false,
     };
+  }
+
+  const BEURTEILUNG_S2127 = [
+    "nicht verunreinigtes Bodenaushubmaterial",
+    "nicht verunreinigtes technisches Schüttmaterial",
+    "verunreinigtes Aushubmaterial / sonstiger Abfall",
+  ];
+  const GK95_S2127 = [16, 32, 63, 100, 150, 200, 250, 300];
+  const MATERIAL_OPT_S2127 = [
+    "Bodenaushubmaterial",
+    "Oberboden",
+    "Technisches Schüttmaterial",
+    "Aushubmaterial mit kleiner 30 Volumsprozent mineralischen bodenfremden Bestandteilen",
+    "„sonstig verunreinigter Boden“",
+  ];
+
+  function berechneS2127VorgabenJs(mengeT, bg, gk95) {
+    const masse = Math.max(0, Number(mengeT) || 0);
+    const bgLow = String(bg || "").toLowerCase();
+    const maxBm = bgLow.includes("verunreinigt") && !bgLow.includes("nicht verunreinigt") ? 200 : 500;
+    const anzTm = masse <= 0 ? 1 : masse <= 25 ? 1 : Math.max(2, Math.ceil(masse / maxBm));
+    const bmJeTm = masse <= 0 ? maxBm : Math.max(1, Math.round(masse / anzTm));
+    const gk = Math.max(1, parseInt(gk95, 10) || 63);
+    const mSp = Math.round(Math.max(0.2, 0.06 * gk) * 100) / 100;
+    const mQsp = Math.round(Math.max(2.0, mSp * 10) * 10) / 10;
+    const anzSam = Math.max(1, Math.ceil(anzTm / 5));
+    return { max_bm_t: maxBm, anz_tm: anzTm, bm_je_tm_t: bmJeTm, anz_qsp: anzTm, qsp_je_tm: 1, masse_stichprobe_kg: mSp, anz_stichproben_je_qsp: 10, probemenge_qsp_kg: mQsp, anz_sammelproben: anzSam };
+  }
+
+  function erzeugeTeilmengenJs(startNr, anzahl, tief, alt) {
+    const altMap = {};
+    for (const t of alt || []) altMap[t.tm_nr] = t;
+    const out = [];
+    for (let i = 0; i < Math.max(1, anzahl); i++) {
+      const nr = startNr + i;
+      const key = `TM${nr}`;
+      const prev = altMap[key] || {};
+      out.push({ tm_nr: key, qsp_nr: prev.qsp_nr || `T${nr}`, tiefenstufe: prev.tiefenstufe || tief || "ca. 0,0 bis 3,0", anmerkung: prev.anmerkung || "", lat: prev.lat || "", lon: prev.lon || "", gps_text: prev.gps_text || "" });
+    }
+    return out;
+  }
+
+  function erzeugeDefaultHaufenJs(idx, startTm) {
+    const vorg = berechneS2127VorgabenJs(2500, BEURTEILUNG_S2127[0], 63);
+    const tms = erzeugeTeilmengenJs(startTm, vorg.anz_tm, "ca. 0,0 bis 3,0", []);
+    const bez = tms.length > 1 ? `${tms[0].tm_nr} bis ${tms[tms.length - 1].tm_nr}` : tms[0].tm_nr;
+    return Object.assign({
+      haufen_nr: idx,
+      bezeichnung: bez,
+      kubatur_m3: 1389,
+      dichte_tm3: 1.8,
+      menge_t: 2500,
+      beurteilungsgrundlage: BEURTEILUNG_S2127[0],
+      material: "Bodenaushubmaterial",
+      bodenart: "Ton-Schluff-Sand-Kies-Gemisch",
+      tiefenstufe_gesamt: "ca. 0,0 bis 3,0",
+      fremdstoffe: "keine",
+      geruch: "unauffällig",
+      farbe: "grau/braun",
+      korngroesse_von_mm: 0,
+      korngroesse_bis_mm: 200,
+      gk95_mm: 63,
+      konsistenz: "fest und feucht",
+      reaktivitaet: "reaktionsträge",
+      homogen_farbe: true,
+      homogen_geruch: true,
+      homogen_korngroesse: true,
+      art_probenahme: "Haufenbeprobung",
+      probebehaelter: "Kunststoffkübel mit Deckel (2x6,5 l)",
+      vergleichsproben: "Ja, Rückstellproben im Labor",
+      schutzausruestung: "Ja, Baustellenschutzausrüstung",
+      auffaelligkeiten: "keine",
+      abweichungen: "keine",
+      teilmengen: tms,
+      labor_nr: "",
+    }, vorg);
+  }
+
+  function istHaufenModus() {
+    return aktivesVerfahren === "s2127_nach_aushub";
+  }
+
+  function ensureHaufenListeAufProjekt() {
+    if (!aktivesProjekt) return;
+    if (!Array.isArray(aktivesProjekt.haufen_liste) || !aktivesProjekt.haufen_liste.length) {
+      aktivesProjekt.haufen_liste = [erzeugeDefaultHaufenJs(1, 1)];
+    }
+    aktivesProjekt.aktiver_haufen_idx = Math.min(Math.max(0, aktivesProjekt.aktiver_haufen_idx || 0), aktivesProjekt.haufen_liste.length - 1);
+    const h = aktivesProjekt.haufen_liste[aktivesProjekt.aktiver_haufen_idx];
+    if (!Array.isArray(h.teilmengen) || !h.teilmengen.length) {
+      h.teilmengen = erzeugeTeilmengenJs(1, h.anz_tm || 1, h.tiefenstufe_gesamt, []);
+    }
+    aktivesProjekt.aktive_tm_idx = Math.min(Math.max(0, aktivesProjekt.aktive_tm_idx || 0), h.teilmengen.length - 1);
+  }
+
+  function aktuellesFotoZiel() {
+    if (!aktivesProjekt) return null;
+    if (istHaufenModus()) {
+      ensureHaufenListeAufProjekt();
+      const h = aktivesProjekt.haufen_liste[aktivesProjekt.aktiver_haufen_idx];
+      const tm = h.teilmengen[aktivesProjekt.aktive_tm_idx];
+      return { tag: tm.tm_nr, defaultBeschr: `Material aus Teilmenge ${tm.tm_nr} (${tm.qsp_nr})`, obj: tm, label: `${tm.tm_nr} (${tm.qsp_nr})` };
+    }
+    const schurf = aktivesProjekt.schuerfe_struktur[aktivesProjekt.aktiver_schurf_idx];
+    if (!schurf) return null;
+    return { tag: `S${schurf.schurf_nr}`, defaultBeschr: `Schurf ${schurf.schurf_nr}`, obj: schurf, label: `Schurf ${schurf.schurf_nr}` };
   }
 
   function ermittleEffektiveBis(schichten, idx) {
@@ -477,7 +587,7 @@
       ordner_name: ordner,
       felder: {
         aktiver_sachbereich: "UMWELTANALYTIK",
-        aktives_umwelt_verfahren: "s2126_vor_aushub",
+        aktives_umwelt_verfahren: proj.aktives_umwelt_verfahren || "s2126_vor_aushub",
         bericht_nr: proj.bericht_nr || "",
         auftragsnummer: proj.auftragsnummer || "",
         ausstellungsdatum: proj.pn_datum || heuteIso(),
@@ -509,6 +619,7 @@
         schuerfe_struktur: proj.schuerfe_struktur || [],
       },
       ab_daten: [],
+      haufen_liste: proj.haufen_liste || [],
       df_schuerfe: dfSchuerfe,
       df_gps: dfGps,
       gespeicherte_fotos_meta: fotosMeta,
@@ -638,11 +749,11 @@
   }
 
   async function fuegeFotoSofortHinzu(blobRaw, origName, exifGps) {
-    if (!aktivesProjekt) return;
-    const schurf = aktivesProjekt.schuerfe_struktur[aktivesProjekt.aktiver_schurf_idx];
-    if (!schurf) return;
-    const sTag = `S${schurf.schurf_nr}`;
-    const beschr = ($("inpFotoBeschr").value || `Schurf ${schurf.schurf_nr}`).trim();
+    const ziel = aktuellesFotoZiel();
+    if (!aktivesProjekt || !ziel) return;
+    const sTag = ziel.tag;
+    const targetObj = ziel.obj;
+    const beschr = ($("inpFotoBeschr").value || ziel.defaultBeschr).trim();
     const { wienStr } = formatWienUndUtc();
 
     const jpegBlob = await bildDateiZuJpegBlob(blobRaw);
@@ -656,13 +767,13 @@
       nr++;
     }
 
-    const finalLat = (schurf.lat && String(schurf.lat).trim()) || (exifGps && exifGps.lat) || "";
-    const finalLon = (schurf.lon && String(schurf.lon).trim()) || (exifGps && exifGps.lon) || "";
-    if (!schurf.lat && finalLat && finalLon) {
-      schurf.lat = finalLat;
-      schurf.lon = finalLon;
-      schurf.gps_text = `${finalLat}, ${finalLon}`;
-      $("inpSchurfGps").value = schurf.gps_text;
+    const finalLat = (targetObj.lat && String(targetObj.lat).trim()) || (exifGps && exifGps.lat) || "";
+    const finalLon = (targetObj.lon && String(targetObj.lon).trim()) || (exifGps && exifGps.lon) || "";
+    if (!targetObj.lat && finalLat && finalLon) {
+      targetObj.lat = finalLat;
+      targetObj.lon = finalLon;
+      targetObj.gps_text = `${finalLat}, ${finalLon}`;
+      $("inpSchurfGps").value = targetObj.gps_text;
     }
 
     const fotoObj = {
@@ -1223,6 +1334,34 @@
 
   function renderSchurfTabs() {
     if (!aktivesProjekt) return;
+    if (istHaufenModus()) {
+      ensureHaufenListeAufProjekt();
+      const hl = aktivesProjekt.haufen_liste;
+      $("btnAddSchurf").textContent = "➕ Weiteren Haufen anlegen";
+      $("btnDelSchurf").textContent = "🗑️ Aktiven Haufen entfernen";
+      $("btnDelSchurf").disabled = hl.length <= 1;
+      $("schurfTabs").innerHTML = hl
+        .map((hf, idx) => {
+          const tags = new Set((hf.teilmengen || []).map((t) => t.tm_nr));
+          const fCnt = aktiveFotos.filter((f) => tags.has(f.schurf)).length;
+          const badge = fCnt ? ` | 📸 ${fCnt}` : "";
+          const cls = idx === aktivesProjekt.aktiver_haufen_idx ? "st-btn st-btn-primary" : "st-btn";
+          return `<button type="button" class="${cls}" data-sel-haufen="${idx}">⛰️ Haufen ${idx + 1}: ${escapeHtml(hf.bezeichnung)} (${hf.menge_t} t${badge})</button>`;
+        })
+        .join("");
+      $("schurfTabs").querySelectorAll("[data-sel-haufen]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          aktivesProjekt.aktiver_haufen_idx = parseInt(btn.getAttribute("data-sel-haufen"), 10);
+          aktivesProjekt.aktive_tm_idx = 0;
+          scheduleLocalSave();
+          renderActiveSchurf();
+        });
+      });
+      return;
+    }
+
+    $("btnAddSchurf").textContent = "➕ Weiteren Schurf anlegen";
+    $("btnDelSchurf").textContent = "🗑️ Aktiven Schurf entfernen";
     const schuerfe = aktivesProjekt.schuerfe_struktur;
     if (aktivesProjekt.aktiver_schurf_idx >= schuerfe.length) aktivesProjekt.aktiver_schurf_idx = schuerfe.length - 1;
     if (aktivesProjekt.aktiver_schurf_idx < 0) aktivesProjekt.aktiver_schurf_idx = 0;
@@ -1250,9 +1389,9 @@
   function renderSchurfFotos() {
     fotoObjectUrls.forEach((u) => URL.revokeObjectURL(u));
     fotoObjectUrls = [];
-    if (!aktivesProjekt) return;
-    const schurf = aktivesProjekt.schuerfe_struktur[aktivesProjekt.aktiver_schurf_idx];
-    const sTag = `S${schurf.schurf_nr}`;
+    const ziel = aktuellesFotoZiel();
+    if (!aktivesProjekt || !ziel) return;
+    const sTag = ziel.tag;
     const meineFotos = aktiveFotos.filter((f) => f.schurf === sTag);
     const grid = $("schurfFotoGrid");
     if (!meineFotos.length) { grid.innerHTML = ""; return; }
@@ -1286,8 +1425,136 @@
     });
   }
 
+  function renderActiveHaufen() {
+    ensureHaufenListeAufProjekt();
+    renderSchurfTabs();
+    $("plausiWarnings").innerHTML = "";
+    const hi = aktivesProjekt.aktiver_haufen_idx;
+    const h = aktivesProjekt.haufen_liste[hi];
+    const vorg = berechneS2127VorgabenJs(h.menge_t, h.beurteilungsgrundlage, h.gk95_mm);
+    Object.assign(h, vorg);
+    const ti = aktivesProjekt.aktive_tm_idx;
+    const tm = h.teilmengen[ti];
+
+    $("fotoSectionTitle").textContent = `📸 Fotos & GPS für ${tm.tm_nr} (${tm.qsp_nr}) – ${h.bezeichnung}`;
+    $("inpSchurfGps").value = tm.gps_text || "";
+    $("inpFotoBeschr").value = `Material aus Teilmenge ${tm.tm_nr} (${tm.qsp_nr})`;
+
+    const bgOpts = BEURTEILUNG_S2127.map((b) => `<option value="${escapeHtml(b)}" ${h.beurteilungsgrundlage === b ? "selected" : ""}>${escapeHtml(b)}</option>`).join("");
+    const gkOpts = GK95_S2127.map((g) => `<option value="${g}" ${Number(h.gk95_mm) === g ? "selected" : ""}>${g} mm</option>`).join("");
+    const matOpts = MATERIAL_OPT_S2127.map((m) => `<option value="${escapeHtml(m)}" ${h.material === m ? "selected" : ""}>${escapeHtml(m)}</option>`).join("");
+    const tmBtns = h.teilmengen
+      .map((t, idx) => {
+        const cnt = aktiveFotos.filter((f) => f.schurf === t.tm_nr).length;
+        const cls = idx === ti ? "st-btn st-btn-primary st-btn-sm" : "st-btn st-btn-sm";
+        return `<button type="button" class="${cls}" data-sel-tm="${idx}">🪣 ${escapeHtml(t.tm_nr)} / ${escapeHtml(t.qsp_nr)}${cnt ? ` | 📸 ${cnt}` : ""}</button>`;
+      })
+      .join("");
+
+    const area = $("activeSchurfArea");
+    area.innerHTML = `
+      <div class="st-box">
+        <div style="font-weight:700; font-size:15px; margin-bottom:10px;">⛰️ Aktives Haufwerk: Haufen ${hi + 1} – ${escapeHtml(h.bezeichnung)}</div>
+        <div class="grid-4">
+          <div><label class="st-label">Bezeichnung:</label><input type="text" value="${escapeHtml(h.bezeichnung)}" data-hf="bezeichnung" /></div>
+          <div><label class="st-label">Kubatur [m³]:</label><input type="number" step="10" min="0" value="${h.kubatur_m3}" data-hf="kubatur_m3" /></div>
+          <div><label class="st-label">Dichte [t/m³]:</label><input type="number" step="0.1" min="0.5" max="3" value="${h.dichte_tm3}" data-hf="dichte_tm3" /></div>
+          <div><label class="st-label">Gesamtmasse [t]:</label><input type="number" step="50" min="1" value="${h.menge_t}" data-hf="menge_t" /></div>
+        </div>
+        <div class="grid-3" style="margin-top:10px;">
+          <div><label class="st-label">Beurteilungsgrundlage (S 2127):</label><select data-hf="beurteilungsgrundlage">${bgOpts}</select></div>
+          <div><label class="st-label">Größtkorn GK95 [mm]:</label><select data-hf="gk95_mm">${gkOpts}</select></div>
+          <div><label class="st-label">Materialbeschreibung:</label><select data-hf="material">${matOpts}</select></div>
+        </div>
+        <div class="st-alert st-alert-info" style="margin:10px 0; font-size:13px;">
+          📐 <strong>ÖNORM S 2127:</strong> Max. BM ${vorg.max_bm_t} t → <strong>${vorg.anz_tm} Teilmengen</strong> (je ca. ${vorg.bm_je_tm_t} t) · <strong>${vorg.anz_qsp} qSP</strong> (je ≥ ${String(vorg.probemenge_qsp_kg).replace(".", ",")} kg) · <strong>${vorg.anz_sammelproben} Sammelprobe(n)</strong>
+          <button type="button" id="btnAutoTmJs" class="st-btn st-btn-sm" style="margin-left:8px;">🔄 TM1..TM${vorg.anz_tm} aktualisieren</button>
+        </div>
+        <div class="grid-4">
+          <div><label class="st-label">Bodenart:</label><input type="text" value="${escapeHtml(h.bodenart)}" data-hf="bodenart" /></div>
+          <div><label class="st-label">Farbe:</label><input type="text" value="${escapeHtml(h.farbe)}" data-hf="farbe" /></div>
+          <div><label class="st-label">Geruch:</label><input type="text" value="${escapeHtml(h.geruch)}" data-hf="geruch" /></div>
+          <div><label class="st-label">Fremdstoffe [Vol-%]:</label><input type="text" value="${escapeHtml(h.fremdstoffe)}" data-hf="fremdstoffe" /></div>
+        </div>
+      </div>
+      <div class="st-box" style="margin-top:10px;">
+        <div style="font-weight:700; font-size:14px; margin-bottom:8px;">🪣 Aktive Teilmenge wählen (${h.teilmengen.length} Teilmengen):</div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">${tmBtns}</div>
+        <div class="grid-3">
+          <div><label class="st-label">Tiefenstufe ${escapeHtml(tm.tm_nr)} [m]:</label><input type="text" value="${escapeHtml(tm.tiefenstufe || "")}" data-tm="tiefenstufe" /></div>
+          <div><label class="st-label">qSP-Bezeichnung:</label><input type="text" value="${escapeHtml(tm.qsp_nr || "")}" data-tm="qsp_nr" /></div>
+          <div><label class="st-label">Anmerkung ${escapeHtml(tm.tm_nr)}:</label><input type="text" value="${escapeHtml(tm.anmerkung || "")}" data-tm="anmerkung" /></div>
+        </div>
+      </div>
+    `;
+
+    area.querySelectorAll("[data-hf]").forEach((el) => {
+      el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
+        const f = el.getAttribute("data-hf");
+        if (f === "kubatur_m3" || f === "dichte_tm3") {
+          h[f] = parseFloat(el.value) || 0;
+          h.menge_t = Math.max(1, Math.round((h.kubatur_m3 || 0) * (h.dichte_tm3 || 1.8)));
+          scheduleLocalSave();
+          renderActiveHaufen();
+        } else if (f === "menge_t") {
+          h.menge_t = Math.max(1, parseInt(el.value, 10) || 1);
+          h.kubatur_m3 = Math.round((h.menge_t / Math.max(0.1, h.dichte_tm3 || 1.8)) * 10) / 10;
+          scheduleLocalSave();
+          renderActiveHaufen();
+        } else if (f === "gk95_mm") {
+          h.gk95_mm = parseInt(el.value, 10) || 63;
+          scheduleLocalSave();
+          renderActiveHaufen();
+        } else {
+          h[f] = el.value;
+          scheduleLocalSave();
+          if (f === "beurteilungsgrundlage") renderActiveHaufen();
+        }
+      });
+    });
+
+    area.querySelectorAll("[data-tm]").forEach((el) => {
+      el.addEventListener("input", () => {
+        tm[el.getAttribute("data-tm")] = el.value;
+        scheduleLocalSave();
+      });
+    });
+
+    area.querySelectorAll("[data-sel-tm]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        aktivesProjekt.aktive_tm_idx = parseInt(btn.getAttribute("data-sel-tm"), 10);
+        scheduleLocalSave();
+        renderActiveHaufen();
+      });
+    });
+
+    const btnAutoTm = $("btnAutoTmJs");
+    if (btnAutoTm) {
+      btnAutoTm.addEventListener("click", () => {
+        let startNr = 1;
+        for (let pi = 0; pi < hi; pi++) {
+          for (const prevTm of aktivesProjekt.haufen_liste[pi].teilmengen || []) {
+            const m = String(prevTm.tm_nr || "").match(/(\d+)/);
+            if (m) startNr = Math.max(startNr, parseInt(m[1], 10) + 1);
+          }
+        }
+        h.teilmengen = erzeugeTeilmengenJs(startNr, vorg.anz_tm, h.tiefenstufe_gesamt, h.teilmengen);
+        h.bezeichnung = h.teilmengen.length > 1 ? `${h.teilmengen[0].tm_nr} bis ${h.teilmengen[h.teilmengen.length - 1].tm_nr}` : h.teilmengen[0].tm_nr;
+        aktivesProjekt.aktive_tm_idx = 0;
+        scheduleLocalSave();
+        renderActiveHaufen();
+      });
+    }
+
+    renderSchurfFotos();
+  }
+
   function renderActiveSchurf() {
     if (!aktivesProjekt) return;
+    if (istHaufenModus()) {
+      renderActiveHaufen();
+      return;
+    }
     renderSchurfTabs();
     renderAbKategorien();
     renderPlausiWarnings();
@@ -1445,8 +1712,20 @@
         if (!aktivesVerfahren) {
           $("subViewVerfahren").classList.remove("hidden");
           renderVerfahrenGrid();
-        } else if (aktivesVerfahren === "s2126_vor_aushub") {
+        } else if (aktivesVerfahren === "s2126_vor_aushub" || aktivesVerfahren === "s2127_nach_aushub") {
           if (!aktivesProjekt) { aktivesProjekt = erzeugeLeeresProjekt(""); aktiveFotos = []; }
+          aktivesProjekt.aktives_umwelt_verfahren = aktivesVerfahren;
+          if (aktivesVerfahren === "s2127_nach_aushub") {
+            $("procTitle").textContent = "⛰️ Umweltanalytik – Nach Aushub / Haufwerk";
+            $("procNorm").innerHTML = "Norm / Verfahren: <strong>ÖNORM S 2127 | UV 1.3 | DVO 2008 &amp; BAWP 2023</strong>";
+            $("sec1Heading").textContent = "⛰️ 1. Haufwerks- & Teilmengen-Dokumentation (ÖNORM S 2127), Direkt-Kamera & GPS";
+            $("s2126BasisDetails").classList.add("hidden");
+          } else {
+            $("procTitle").textContent = "⛏️ Umweltanalytik – Vor Aushub (In-situ)";
+            $("procNorm").innerHTML = "Norm / Verfahren: <strong>ÖNORM S 2126 | UV 1.2 | DVO 2008 &amp; BAWP 2023</strong>";
+            $("sec1Heading").textContent = "🪨 1. Schurfdokumentation, Auto-Formular C, Direkt-Kamera & GIS-Lageplan";
+            $("s2126BasisDetails").classList.remove("hidden");
+          }
           $("subViewS2126").classList.remove("hidden");
           fuelleS2126Felder();
         } else {
@@ -1469,7 +1748,7 @@
     aktivesProjekt = p;
     aktiveFotos = await idbGetFotosForProject(p.id);
     aktiverSachbereich = "UMWELTANALYTIK";
-    aktivesVerfahren = "s2126_vor_aushub";
+    aktivesVerfahren = p.aktives_umwelt_verfahren || "s2126_vor_aushub";
     localStorage.setItem(LS_OPEN_ID_KEY, p.id);
     renderView();
   }
@@ -1643,9 +1922,25 @@
     bindField("inpBauherr", "bauherr_name");
     bindField("inpAnfallsort", "anfallsort_plz_ort");
 
-    // Schürfe
+    // Schürfe / Haufen
     $("btnAddSchurf").addEventListener("click", () => {
       if (!aktivesProjekt) return;
+      if (istHaufenModus()) {
+        ensureHaufenListeAufProjekt();
+        let maxTm = 0;
+        for (const hf of aktivesProjekt.haufen_liste) {
+          for (const t of hf.teilmengen || []) {
+            const m = String(t.tm_nr || "").match(/(\d+)/);
+            if (m) maxTm = Math.max(maxTm, parseInt(m[1], 10));
+          }
+        }
+        aktivesProjekt.haufen_liste.push(erzeugeDefaultHaufenJs(aktivesProjekt.haufen_liste.length + 1, maxTm + 1));
+        aktivesProjekt.aktiver_haufen_idx = aktivesProjekt.haufen_liste.length - 1;
+        aktivesProjekt.aktive_tm_idx = 0;
+        scheduleLocalSave();
+        renderActiveSchurf();
+        return;
+      }
       const maxNr = Math.max(0, ...aktivesProjekt.schuerfe_struktur.map((s) => s.schurf_nr));
       aktivesProjekt.schuerfe_struktur.push({
         schurf_nr: maxNr + 1,
@@ -1659,7 +1954,17 @@
       renderActiveSchurf();
     });
     $("btnDelSchurf").addEventListener("click", () => {
-      if (!aktivesProjekt || aktivesProjekt.schuerfe_struktur.length <= 1) return;
+      if (!aktivesProjekt) return;
+      if (istHaufenModus()) {
+        if (aktivesProjekt.haufen_liste.length <= 1) return;
+        aktivesProjekt.haufen_liste.splice(aktivesProjekt.aktiver_haufen_idx, 1);
+        if (aktivesProjekt.aktiver_haufen_idx >= aktivesProjekt.haufen_liste.length) aktivesProjekt.aktiver_haufen_idx = aktivesProjekt.haufen_liste.length - 1;
+        aktivesProjekt.aktive_tm_idx = 0;
+        scheduleLocalSave();
+        renderActiveSchurf();
+        return;
+      }
+      if (aktivesProjekt.schuerfe_struktur.length <= 1) return;
       aktivesProjekt.schuerfe_struktur.splice(aktivesProjekt.aktiver_schurf_idx, 1);
       if (aktivesProjekt.aktiver_schurf_idx >= aktivesProjekt.schuerfe_struktur.length) aktivesProjekt.aktiver_schurf_idx = aktivesProjekt.schuerfe_struktur.length - 1;
       scheduleLocalSave();
@@ -1674,22 +1979,23 @@
         (pos) => {
           const lat = pos.coords.latitude.toFixed(6), lon = pos.coords.longitude.toFixed(6);
           const acc = Math.round(pos.coords.accuracy || 0);
-          const schurf = aktivesProjekt.schuerfe_struktur[aktivesProjekt.aktiver_schurf_idx];
-          schurf.lat = lat; schurf.lon = lon; schurf.gps_text = `${lat}, ${lon}`;
-          $("inpSchurfGps").value = schurf.gps_text;
+          const ziel = aktuellesFotoZiel();
+          if (!ziel) return;
+          ziel.obj.lat = lat; ziel.obj.lon = lon; ziel.obj.gps_text = `${lat}, ${lon}`;
+          $("inpSchurfGps").value = ziel.obj.gps_text;
           scheduleLocalSave();
-          showToast(`✅ GPS gespeichert: ${lat}, ${lon} (±${acc} m)`);
+          showToast(`✅ GPS für ${ziel.label} gespeichert: ${lat}, ${lon} (±${acc} m)`);
         },
         () => showToast("⚠️ Standort bitte im Browser erlauben.", 3500),
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
       );
     });
     $("inpSchurfGps").addEventListener("input", () => {
-      if (!aktivesProjekt) return;
-      const schurf = aktivesProjekt.schuerfe_struktur[aktivesProjekt.aktiver_schurf_idx];
-      schurf.gps_text = $("inpSchurfGps").value;
-      const parsed = parseGpsText(schurf.gps_text);
-      if (parsed) { schurf.lat = parsed.lat.toFixed(6); schurf.lon = parsed.lon.toFixed(6); }
+      const ziel = aktuellesFotoZiel();
+      if (!aktivesProjekt || !ziel) return;
+      ziel.obj.gps_text = $("inpSchurfGps").value;
+      const parsed = parseGpsText(ziel.obj.gps_text);
+      if (parsed) { ziel.obj.lat = parsed.lat.toFixed(6); ziel.obj.lon = parsed.lon.toFixed(6); }
       scheduleLocalSave();
     });
 
