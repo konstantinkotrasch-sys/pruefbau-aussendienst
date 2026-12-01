@@ -1548,6 +1548,79 @@
     });
   }
 
+  function aktualisiereHaufenLiveInPlace(h, area) {
+    const qual = bewerteMaterialQualitaetS2127Js(h);
+    h.beurteilungsgrundlage = qual.beurteilungsgrundlage;
+    h.material = qual.material_text;
+    h.fremdstoffe = qual.fremdstoffe_text;
+    h.geruch = qual.geruch_text;
+    const vorg = berechneS2127VorgabenJs(h.menge_t, qual.beurteilungsgrundlage, h.gk95_mm, qual.max_bm_t);
+    Object.assign(h, vorg);
+
+    const tmAltLen = Array.isArray(h.teilmengen) ? h.teilmengen.length : 0;
+    const tmAltFirst = tmAltLen > 0 ? h.teilmengen[0].tm_nr : "";
+    const tmGeaendert = !Array.isArray(h.teilmengen) || tmAltLen !== vorg.anz_tm || tmAltFirst !== "TM1";
+    if (tmGeaendert) {
+      h.teilmengen = erzeugeTeilmengenJs(1, vorg.anz_tm, h.tiefenstufe_gesamt, h.teilmengen);
+      h.bezeichnung = h.teilmengen.length > 1 ? `${h.teilmengen[0].tm_nr} bis ${h.teilmengen[h.teilmengen.length - 1].tm_nr}` : h.teilmengen[0].tm_nr;
+      synchronisiereSammelprobenJs(h, false);
+      if (aktivesProjekt.aktive_tm_idx >= h.teilmengen.length) aktivesProjekt.aktive_tm_idx = 0;
+    }
+
+    const tmListeKurz = h.teilmengen.map((t) => t.tm_nr).join(", ");
+    const infoBox = area.querySelector("#hfLiveInfoBox");
+    if (infoBox) {
+      infoBox.innerHTML = `
+        📊 <strong>${vorg.anz_tm} Teilmengen</strong> (<code>${escapeHtml(tmListeKurz)}</code>, je ca. ${vorg.bm_je_tm_t} t) · Bodenart: <strong>${escapeHtml(h.bodenart)}</strong> · mind. <strong>${vorg.anz_sammelproben} Analyse(n) / Sammelprobe(n)</strong> (max. ${vorg.max_sp_t} t je Analyse)
+        <button type="button" id="btnAutoTmJs" class="st-btn st-btn-sm" style="margin-left:8px;">🔄 Norm-Aufteilung zurücksetzen</button>`;
+      const btnAutoTm = area.querySelector("#btnAutoTmJs");
+      if (btnAutoTm) {
+        btnAutoTm.addEventListener("click", () => {
+          const vAkt = berechneS2127VorgabenJs(h.menge_t, h.beurteilungsgrundlage, h.gk95_mm, bewerteMaterialQualitaetS2127Js(h).max_bm_t);
+          h.teilmengen = erzeugeTeilmengenJs(1, vAkt.anz_tm, h.tiefenstufe_gesamt, h.teilmengen);
+          h.bezeichnung = h.teilmengen.length > 1 ? `${h.teilmengen[0].tm_nr} bis ${h.teilmengen[h.teilmengen.length - 1].tm_nr}` : h.teilmengen[0].tm_nr;
+          synchronisiereSammelprobenJs(h, true);
+          aktivesProjekt.aktive_tm_idx = 0;
+          scheduleLocalSave();
+          renderActiveHaufen();
+        });
+      }
+    }
+
+    const tmHeading = area.querySelector("#hfTmHeading");
+    if (tmHeading) {
+      tmHeading.textContent = `🪣 Schritt 1c: Teilmengen / qSP (${h.teilmengen.length} Teilmengen, ab TM1):`;
+    }
+    if (tmGeaendert) {
+      const tmWrap = area.querySelector("#hfTmBtnsWrap");
+      if (tmWrap) {
+        const tiCur = aktivesProjekt.aktive_tm_idx || 0;
+        tmWrap.innerHTML = h.teilmengen
+          .map((t, idx) => {
+            const cnt = aktiveFotos.filter((f) => f.schurf === t.tm_nr).length;
+            const spTag = `SP ${Math.floor(idx / 5) + 1}`;
+            const cls = idx === tiCur ? "st-btn st-btn-primary st-btn-sm" : "st-btn st-btn-sm";
+            return `<button type="button" class="${cls}" data-sel-tm="${idx}">🪣 ${escapeHtml(t.tm_nr)}/${escapeHtml(t.qsp_nr)} (${spTag}${cnt ? ` | 📸 ${cnt}` : ""})</button>`;
+          })
+          .join("");
+        tmWrap.querySelectorAll("[data-sel-tm]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            aktivesProjekt.aktive_tm_idx = parseInt(btn.getAttribute("data-sel-tm"), 10);
+            scheduleLocalSave();
+            renderActiveHaufen();
+          });
+        });
+      }
+    }
+
+    const tmAkt = h.teilmengen[aktivesProjekt.aktive_tm_idx || 0];
+    if (tmAkt) {
+      $("fotoSectionTitle").textContent = `📸 Fotos & GPS für ${tmAkt.tm_nr} (${tmAkt.qsp_nr}) – ${h.bezeichnung}`;
+      $("inpFotoBeschr").value = `Material aus Teilmenge ${tmAkt.tm_nr} (${tmAkt.qsp_nr})`;
+    }
+    renderSchurfTabs();
+  }
+
   function renderActiveHaufen() {
     ensureHaufenListeAufProjekt();
     const hi = aktivesProjekt.aktiver_haufen_idx;
@@ -1606,12 +1679,12 @@
       <div class="st-box">
         <div style="font-weight:700; font-size:15px; margin-bottom:8px;">📐 Schritt 1a: Masse, Größtkorn &amp; Sammelproben (ÖNORM S 2127 Pkt. 4.3 &amp; 7.3.1)</div>
         <div class="grid-4">
-          <div><label class="st-label">Kubatur [m³]:</label><input type="number" step="10" min="0" value="${h.kubatur_m3}" data-hf="kubatur_m3" /></div>
-          <div><label class="st-label">Dichte [t/m³]:</label><input type="number" step="0.1" min="0.5" max="3" value="${h.dichte_tm3}" data-hf="dichte_tm3" /></div>
-          <div><label class="st-label">Gesamtmasse [t]:</label><input type="number" step="50" min="1" value="${h.menge_t}" data-hf="menge_t" /></div>
+          <div><label class="st-label">Gesamtmasse [t] (Tonnen):</label><input type="text" value="${escapeHtml(String(h.menge_t || 0))}" data-hf="menge_t" /></div>
+          <div><label class="st-label">Dichte [t/m³]:</label><input type="text" value="${escapeHtml(fmtDezimalDe(h.dichte_tm3 || 1.8, 1))}" data-hf="dichte_tm3" /></div>
+          <div><label class="st-label">Kubatur [m³]:</label><input type="text" value="${escapeHtml(fmtDezimalDe(h.kubatur_m3 || 0, 1))}" data-hf="kubatur_m3" /></div>
           <div><label class="st-label">Größtkorn GK95 [mm] (steuert Bodenart):</label><select data-hf="gk95_mm">${gkOpts}</select></div>
         </div>
-        <div class="st-alert st-alert-info" style="margin:10px 0 0; font-size:13px;">
+        <div id="hfLiveInfoBox" class="st-alert st-alert-info" style="margin:10px 0 0; font-size:13px;">
           📊 <strong>${vorg.anz_tm} Teilmengen</strong> (<code>${escapeHtml(tmListeKurz)}</code>, je ca. ${vorg.bm_je_tm_t} t) · Bodenart: <strong>${escapeHtml(h.bodenart)}</strong> · mind. <strong>${vorg.anz_sammelproben} Analyse(n) / Sammelprobe(n)</strong> (max. ${vorg.max_sp_t} t je Analyse)
           <button type="button" id="btnAutoTmJs" class="st-btn st-btn-sm" style="margin-left:8px;">🔄 Norm-Aufteilung zurücksetzen</button>
         </div>
@@ -1652,8 +1725,8 @@
       </div>
 
       <div class="st-box" style="margin-top:10px;">
-        <div style="font-weight:700; font-size:14px; margin-bottom:8px;">🪣 Schritt 1c: Teilmengen / qSP (${h.teilmengen.length} Teilmengen, ab TM1):</div>
-        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">${tmBtns}</div>
+        <div id="hfTmHeading" style="font-weight:700; font-size:14px; margin-bottom:8px;">🪣 Schritt 1c: Teilmengen / qSP (${h.teilmengen.length} Teilmengen, ab TM1):</div>
+        <div id="hfTmBtnsWrap" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">${tmBtns}</div>
         <div class="grid-3">
           <div><label class="st-label">Tiefenstufe ${escapeHtml(tm.tm_nr)} [m]:</label><input type="text" value="${escapeHtml(tm.tiefenstufe || "")}" data-tm="tiefenstufe" /></div>
           <div><label class="st-label">qSP-Bezeichnung:</label><input type="text" value="${escapeHtml(tm.qsp_nr || "")}" data-tm="qsp_nr" /></div>
@@ -1665,16 +1738,46 @@
     area.querySelectorAll("[data-hf]").forEach((el) => {
       el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
         const f = el.getAttribute("data-hf");
-        if (f === "kubatur_m3" || f === "dichte_tm3") {
-          h[f] = parseFloat(el.value) || 0;
-          h.menge_t = Math.max(1, Math.round((h.kubatur_m3 || 0) * (h.dichte_tm3 || 1.8)));
-          scheduleLocalSave();
-          renderActiveHaufen();
-        } else if (f === "menge_t") {
-          h.menge_t = Math.max(1, parseInt(el.value, 10) || 1);
-          h.kubatur_m3 = Math.round((h.menge_t / Math.max(0.1, h.dichte_tm3 || 1.8)) * 10) / 10;
-          scheduleLocalSave();
-          renderActiveHaufen();
+        if (f === "menge_t") {
+          h._lastEdited = "tonnen";
+          const val = parseZahlDe(el.value);
+          if (val !== null && val > 0) {
+            h.menge_t = Math.max(1, Math.round(val));
+            const d = Math.max(0.1, Number(h.dichte_tm3) || 1.8);
+            h.kubatur_m3 = Math.round((h.menge_t / d) * 10) / 10;
+            const kubEl = area.querySelector('[data-hf="kubatur_m3"]');
+            if (kubEl) kubEl.value = fmtDezimalDe(h.kubatur_m3, 1);
+            aktualisiereHaufenLiveInPlace(h, area);
+            scheduleLocalSave();
+          }
+        } else if (f === "kubatur_m3") {
+          h._lastEdited = "kubatur";
+          const val = parseZahlDe(el.value);
+          if (val !== null && val >= 0) {
+            h.kubatur_m3 = Math.round(val * 10) / 10;
+            const d = Math.max(0.1, Number(h.dichte_tm3) || 1.8);
+            h.menge_t = Math.max(1, Math.round(h.kubatur_m3 * d));
+            const mtEl = area.querySelector('[data-hf="menge_t"]');
+            if (mtEl) mtEl.value = String(h.menge_t);
+            aktualisiereHaufenLiveInPlace(h, area);
+            scheduleLocalSave();
+          }
+        } else if (f === "dichte_tm3") {
+          const val = parseZahlDe(el.value);
+          if (val !== null && val >= 0.2 && val <= 5.0) {
+            h.dichte_tm3 = val;
+            if ((h._lastEdited || "tonnen") === "kubatur") {
+              h.menge_t = Math.max(1, Math.round((Number(h.kubatur_m3) || 0) * val));
+              const mtEl = area.querySelector('[data-hf="menge_t"]');
+              if (mtEl) mtEl.value = String(h.menge_t);
+            } else {
+              h.kubatur_m3 = Math.round(((Number(h.menge_t) || 0) / val) * 10) / 10;
+              const kubEl = area.querySelector('[data-hf="kubatur_m3"]');
+              if (kubEl) kubEl.value = fmtDezimalDe(h.kubatur_m3, 1);
+            }
+            aktualisiereHaufenLiveInPlace(h, area);
+            scheduleLocalSave();
+          }
         } else if (f === "gk95_mm") {
           h.gk95_mm = parseInt(el.value, 10) || 63;
           h.bodenart = bodenartAusGk95Js(h.gk95_mm);
@@ -1683,7 +1786,11 @@
         } else {
           h[f] = el.value;
           scheduleLocalSave();
-          if (["material_basis", "min_anteil", "org_anteil", "geruch_wahl", "kontamination_status"].includes(f)) renderActiveHaufen();
+          if (el.tagName === "SELECT" && ["material_basis", "min_anteil", "org_anteil", "geruch_wahl", "kontamination_status"].includes(f)) {
+            renderActiveHaufen();
+          } else if (f === "bodenart") {
+            aktualisiereHaufenLiveInPlace(h, area);
+          }
         }
       });
     });
@@ -1775,8 +1882,8 @@
             ${schurf.schichten.length > 1 ? `<button type="button" class="st-btn st-btn-sm" data-del-schicht="${idx}">🗑️ Schicht entfernen</button>` : ""}
           </div>
           <div class="grid-5">
-            <div><label class="st-label">Tiefe von [m]:</label><input type="text" inputmode="decimal" value="${escapeHtml(sch.von)}" data-s-idx="${idx}" data-field="von" /></div>
-            <div><label class="st-label">Tiefe bis [m]:</label><input type="text" inputmode="decimal" value="${escapeHtml(sch.bis)}" placeholder="${eff.auto ? "auto: " + eff.str : "z. B. 0,30"}" data-s-idx="${idx}" data-field="bis" /></div>
+            <div><label class="st-label">Tiefe von [m]:</label><input type="text" value="${escapeHtml(sch.von)}" data-s-idx="${idx}" data-field="von" /></div>
+            <div><label class="st-label">Tiefe bis [m]:</label><input type="text" value="${escapeHtml(sch.bis)}" placeholder="${eff.auto ? "auto: " + eff.str : "z. B. 0,30"}" data-s-idx="${idx}" data-field="bis" /></div>
             <div><label class="st-label">Größtkorn 95%-Perzentil [mm]:</label><select data-s-idx="${idx}" data-field="gk95">${gkOpts}</select></div>
             <div><label class="st-label">Bez. qual. Stichprobe:</label><input type="text" value="${escapeHtml(sch.qsp_nr)}" data-s-idx="${idx}" data-field="qsp_nr" /></div>
             <div><label class="st-label">Aushubbereich:</label><select data-s-idx="${idx}" data-field="ab_nr">${abOpts}</select></div>
@@ -1861,9 +1968,9 @@
   function fuelleS2126Felder() {
     if (!aktivesProjekt) return;
     $("inpBauvorhaben").value = aktivesProjekt.bauvorhaben_voll || "";
-    $("inpFlaeche").value = aktivesProjekt.gesamtflaeche_m2 || 0;
-    $("inpMasse").value = aktivesProjekt.gesamtmasse_vorgabe_t || 0;
-    $("inpDichte").value = aktivesProjekt.standard_dichte_tm3 || 1.8;
+    $("inpFlaeche").value = aktivesProjekt.gesamtflaeche_m2 ? String(aktivesProjekt.gesamtflaeche_m2) : "0";
+    $("inpMasse").value = aktivesProjekt.gesamtmasse_vorgabe_t ? String(aktivesProjekt.gesamtmasse_vorgabe_t) : "0";
+    $("inpDichte").value = fmtDezimalDe(aktivesProjekt.standard_dichte_tm3 || 1.8, 1);
     $("inpAuffaelligkeiten").value = aktivesProjekt.auffaelligkeiten_text || "---";
     $("inpAbweichungen").value = aktivesProjekt.abweichungen_plan_text || "---";
     $("inpBerichtNr").value = aktivesProjekt.bericht_nr || "";
@@ -2087,7 +2194,7 @@
       const el = $(id);
       el.addEventListener(el.tagName === "SELECT" || el.type === "date" ? "change" : "input", () => {
         if (!aktivesProjekt) return;
-        aktivesProjekt[key] = isNum ? (parseFloat(el.value) || 0) : el.value;
+        aktivesProjekt[key] = isNum ? (parseZahlDe(el.value) ?? 0) : el.value;
         scheduleLocalSave();
       });
     };
