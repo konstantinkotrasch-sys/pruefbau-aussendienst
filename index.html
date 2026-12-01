@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#002B49" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PRÜFBAU Feld" />
+  <title>PRÜFBAU Außendienst (Offline)</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <img src="./icon-192.png" alt="PRÜFBAU" />
+      <span>PRÜFBAU Außendienst</span>
+    </div>
+    <span id="netStatusPill" class="pill pill-offline">🟠 Prüfe Netz...</span>
+    <button type="button" id="btnTopSyncAll" class="btn btn-ghost">☁️ Sync</button>
+    <button type="button" id="btnOpenSettings" class="btn btn-ghost">⚙️ Setup</button>
+  </header>
+
+  <main class="container">
+    <div id="bannerArea"></div>
+
+    <!-- ANSICHT 1: PROJEKTÜBERSICHT & NEUES PROJEKT -->
+    <section id="viewHome">
+      <div class="card">
+        <div class="card-title">
+          <span>➕ Neues Außendienst-Projekt starten (Vor Aushub – ÖNORM S 2126)</span>
+        </div>
+        <label class="field-label" for="newBauvorhaben">
+          🏗️ BAUVORHABEN / PROJEKTBEZEICHNUNG (Pflichtfeld vor Beginn):
+        </label>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input
+            type="text"
+            id="newBauvorhaben"
+            class="bauvorhaben-input"
+            style="flex: 1 1 280px;"
+            placeholder="z. B. Neubau Wohnhaus Mustergasse 12, 8510 Stainz"
+            autocomplete="off"
+          />
+          <button type="button" id="btnCreateProject" class="btn btn-primary" style="min-width:150px;">
+            ➡️ Projekt starten
+          </button>
+        </div>
+        <p style="margin:8px 0 0; font-size:13px; color:#475569;">
+          📴 Funktioniert <strong>komplett ohne Internet</strong> (Flugmodus / Funkloch). Alle Schürfe, GPS-Daten und Fotos bleiben fest auf dem Tablet gespeichert und werden im Firmen-WLAN automatisch in die Cloud & auf deinen PC übertragen.
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>📂 Gespeicherte Projekte am Tablet</span>
+          <button type="button" id="btnSyncAllHome" class="btn btn-navy btn-sm">
+            ☁️ Alle Offline-Projekte jetzt hochladen
+          </button>
+        </div>
+        <div id="projectList"></div>
+      </div>
+    </section>
+
+    <!-- ANSICHT 2: AKTIVES PROJEKT / SCHURFDOKU -->
+    <section id="viewProject" class="hidden">
+      <div class="card" style="padding:10px 12px;">
+        <div class="row-between">
+          <button type="button" id="btnBackHome" class="btn btn-sm">⬅️ Alle Projekte</button>
+          <span id="projSaveStatus" style="font-size:13px; font-weight:700; color:#166534;">💾 Lokal gespeichert</span>
+          <button type="button" id="btnSyncCurrent" class="btn btn-navy btn-sm">☁️ Projekt jetzt hochladen</button>
+        </div>
+        <div style="margin-top:10px;">
+          <label class="field-label" for="editBauvorhaben">🏗️ BAUVORHABEN / PROJEKTBEZEICHNUNG:</label>
+          <input type="text" id="editBauvorhaben" class="bauvorhaben-input" />
+        </div>
+      </div>
+
+      <div class="card">
+        <details class="fold">
+          <summary>⚙️ Basisdaten (Berichtsnummer, Datum, Probenehmer, Fläche, Masse, Aushubkategorien)</summary>
+          <div style="margin-top:10px;" class="grid-3">
+            <div>
+              <label class="field-label" for="inpBerichtNr">Berichtsnummer (optional):</label>
+              <input type="text" id="inpBerichtNr" placeholder="z. B. ÜK/1805 26" />
+            </div>
+            <div>
+              <label class="field-label" for="inpPnDatum">Probenahmedatum:</label>
+              <input type="date" id="inpPnDatum" />
+            </div>
+            <div>
+              <label class="field-label" for="selProbenehmer">Probenehmer:</label>
+              <select id="selProbenehmer"></select>
+            </div>
+          </div>
+          <div style="margin-top:10px;" class="grid-3">
+            <div>
+              <label class="field-label" for="inpFlaeche">Gesamte Aushubfläche [m²]:</label>
+              <input type="number" step="1" min="0" id="inpFlaeche" />
+            </div>
+            <div>
+              <label class="field-label" for="inpMasse">Vorgabe Gesamtmasse [t] (0 = auto):</label>
+              <input type="number" step="10" min="0" id="inpMasse" />
+            </div>
+            <div>
+              <label class="field-label" for="inpDichte">Standard-Dichte [t/m³]:</label>
+              <input type="number" step="0.1" min="1.0" max="2.8" id="inpDichte" />
+            </div>
+          </div>
+          <div id="abKategorienArea" style="margin-top:10px;"></div>
+          <div style="margin-top:10px;" class="grid-2">
+            <div>
+              <label class="field-label" for="inpAuffaelligkeiten">Formular D – Auffälligkeiten:</label>
+              <input type="text" id="inpAuffaelligkeiten" />
+            </div>
+            <div>
+              <label class="field-label" for="inpAbweichungen">Formular D – Abweichungen zum Plan:</label>
+              <input type="text" id="inpAbweichungen" />
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>🪨 Schurfdokumentation & Schichten</span>
+          <div style="display:flex; gap:6px;">
+            <button type="button" id="btnAddSchurf" class="btn btn-primary btn-sm">➕ Weiterer Schurf</button>
+            <button type="button" id="btnDelSchurf" class="btn btn-sm">🗑️ Schurf entfernen</button>
+          </div>
+        </div>
+
+        <div id="schurfTabs" class="schurf-tabs"></div>
+        <div id="plausiWarnings"></div>
+        <div id="activeSchurfArea"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span id="fotoSectionTitle">📸 Fotos & GPS für Schurf 1</span>
+        </div>
+
+        <div class="grid-3" style="margin-bottom:10px;">
+          <div>
+            <label class="field-label">GPS-Position (funktioniert offline):</label>
+            <button type="button" id="btnGetGps" class="btn btn-navy btn-full">📍 GPS jetzt abrufen</button>
+          </div>
+          <div>
+            <label class="field-label" for="inpSchurfGps">GPS (Lat, Lon):</label>
+            <input type="text" id="inpSchurfGps" placeholder="z. B. 46.892340, 15.263410" />
+          </div>
+          <div>
+            <label class="field-label" for="inpFotoBeschr">Bildunterschrift:</label>
+            <input type="text" id="inpFotoBeschr" />
+          </div>
+        </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+          <button type="button" id="btnToggleCam" class="btn btn-primary">📸 Rückkamera öffnen (mit Zoom)</button>
+          <button type="button" id="btnNativeCam" class="btn">📷 Tablet-Kamera-App nutzen</button>
+          <button type="button" id="btnPickGallery" class="btn">📁 Foto(s) aus Galerie wählen</button>
+        </div>
+
+        <input type="file" id="inpNativeCamFile" accept="image/*" capture="environment" class="hidden" />
+        <input type="file" id="inpGalleryFiles" accept="image/*" multiple class="hidden" />
+
+        <div id="dropzoneFotos" class="dropzone">
+          📥 Oder Fotos einfach hier hineinziehen (werden sofort automatisch gespeichert)
+        </div>
+
+        <!-- Live Rückkamera mit optischem + digitalem Zoom + Pinch-to-Zoom -->
+        <div id="liveCamPanel" class="hidden" style="margin-top:12px;">
+          <div class="cam-wrap">
+            <video id="camVideo" autoplay playsinline muted></video>
+          </div>
+          <div class="zoom-bar">
+            <div class="zoom-row">
+              <strong style="font-size:13px; margin-right:auto;">
+                🔍 Zoom: <span id="zoomValLabel">1,0×</span>
+                <span id="zoomModeBadge" style="font-size:11px; background:#e2e8f0; padding:2px 7px; border-radius:999px; margin-left:4px;">Digital</span>
+              </strong>
+              <button type="button" class="zoom-preset" data-zoom="0.6">0,6×</button>
+              <button type="button" class="zoom-preset aktiv" data-zoom="1">1×</button>
+              <button type="button" class="zoom-preset" data-zoom="1.5">1,5×</button>
+              <button type="button" class="zoom-preset" data-zoom="2">2×</button>
+              <button type="button" class="zoom-preset" data-zoom="3">3×</button>
+              <button type="button" class="zoom-preset" data-zoom="4">4×</button>
+            </div>
+            <div class="zoom-row">
+              <button type="button" id="btnZoomMinus" class="btn btn-sm" style="min-width:42px;">−</button>
+              <input type="range" id="zoomSlider" class="zoom-slider" min="1" max="4" step="0.1" value="1" />
+              <button type="button" id="btnZoomPlus" class="btn btn-sm" style="min-width:42px;">+</button>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <button type="button" id="btnSnapPhoto" class="btn btn-primary" style="flex:2;">
+              📸 Foto jetzt aufnehmen (speichert sofort!)
+            </button>
+            <button type="button" id="btnCloseCam" class="btn" style="flex:1;">✖️ Kamera schließen</button>
+          </div>
+        </div>
+
+        <div id="schurfFotoGrid" class="foto-grid"></div>
+      </div>
+    </section>
+
+    <!-- ANSICHT 3: SYNC-EINSTELLUNGEN (1× AM TABLET EINRICHTEN) -->
+    <section id="viewSettings" class="hidden">
+      <div class="card">
+        <div class="card-title">
+          <span>⚙️ Cloud-Sync Einrichtung (1× im Firmen-WLAN)</span>
+          <button type="button" id="btnCloseSettings" class="btn btn-sm">✖️ Schließen</button>
+        </div>
+        <p style="font-size:14px; color:#334155; margin-top:0;">
+          Dein GitHub-Token wird <strong>ausschließlich lokal auf diesem Tablet</strong> gespeichert und niemals öffentlich geteilt. Sobald du im Firmen-WLAN bist, landen alle Offline-Projekte direkt in deinem privaten Repository (<code>projekte-daten</code>) und innerhalb von 1 Minute automatisch im Ordner <code>Desktop\pruefbau_app\Projekte</code> am PC.
+        </p>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div>
+            <label class="field-label" for="cfgToken">GitHub Fine-Grained Token (<code>github_pat_...</code>):</label>
+            <input type="password" id="cfgToken" placeholder="github_pat_..." autocomplete="off" />
+          </div>
+          <div class="grid-2">
+            <div>
+              <label class="field-label" for="cfgRepo">Privates GitHub-Repository:</label>
+              <input type="text" id="cfgRepo" value="konstantinkotrasch-sys/pruefbau-app" />
+            </div>
+            <div>
+              <label class="field-label" for="cfgBranch">Sync-Branch:</label>
+              <input type="text" id="cfgBranch" value="projekte-daten" />
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+            <button type="button" id="btnSaveCfg" class="btn btn-primary">💾 Einstellungen am Tablet speichern</button>
+            <button type="button" id="btnTestCfg" class="btn btn-navy">🔌 Verbindung zu GitHub testen</button>
+          </div>
+          <div id="cfgStatusMsg"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
