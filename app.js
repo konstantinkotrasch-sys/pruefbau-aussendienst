@@ -1,11 +1,10 @@
 /* ============================================================================
- * PRÜFBAU Außendienst Offline-PWA (IndexedDB + Kamera-Zoom + EXIF-GPS + GitHub-Sync)
- * 100% kompatibel mit stammdaten.py / modul_schurf.py / projekt_sync.py
+ * PRÜFBAU – Digitale Plattform (Offline-PWA im 1:1 PRÜFBAU-Design)
+ * IndexedDB + Kamera-Zoom + EXIF-GPS + automatischer GitHub-Sync (projekte-daten)
  * ============================================================================ */
 (function () {
   "use strict";
 
-  // --- Exakte PRÜFBAU-Stammdaten (identisch zu modul_schurf.py & stammdaten.py) ---
   const PERZENTILKORN_OPTIONEN = [2, 8, 16, 32, 63, 90, 125, 150, 200, 300];
   const PERZENTILKORN_MAP = {
     2: ["Ton-Schluff-Sand-Gemisch", "≥ 10"],
@@ -42,26 +41,85 @@
   ];
   const AB_OPTIONEN = ["1", "2", "3", "4", "5", "6", "7", "8"];
 
+  const SACHBEREICH_ICONS = {
+    "ASPHALT": "🛣️ ASPHALT",
+    "BETON": "🧱 BETON",
+    "ERDBAU / GESTEIN": "🪨 ERDBAU / GESTEIN",
+    "UMWELTANALYTIK": "🌱 UMWELTANALYTIK",
+    "RECYCLING / SCHADSTOFFERKUNDUNG": "♻️ RECYCLING / SCHADSTOFF",
+  };
+
+  const UMWELT_VERFAHREN = [
+    {
+      id: "s2126_vor_aushub",
+      icon: "⛏️",
+      titel: "Vor Aushub (In-situ)",
+      norm: "ÖNORM S 2126 | UV 1.2 | DVO 2008 & BAWP 2023",
+      beschreibung: "Schurfdoku, Auto-Formular C, Direkt-Kamera mit Zoom & Offline-GPS. Nach Sync im Firmen-WLAN direkt bereit für NIEVELT & 1:1 Word-Bericht.",
+      aktiv: true,
+    },
+    {
+      id: "s2127_nach_aushub",
+      icon: "⛰️",
+      titel: "Nach Aushub / Haufwerk",
+      norm: "ÖNORM S 2127 | UV 1.3 | DVO 2008 & BAWP 2023",
+      beschreibung: "Beprobung von ausgehobenem Material auf Haufwerken, Teilmengen, Fotos & Haufen-Beilage.",
+      aktiv: false,
+    },
+    {
+      id: "bankett_rvs",
+      icon: "🛣️",
+      titel: "Bankettschälgut",
+      norm: "RVS 12.01.11 | UV 1.2 | DVO 2008",
+      beschreibung: "In-situ Beprobung entlang von Straßenbanketten inkl. Kilometer-Abschnitten & Bewertung.",
+      aktiv: false,
+    },
+    {
+      id: "sonstige_abfaelle_uv18",
+      icon: "🗑️",
+      titel: "Sonstige einmalige Abfälle",
+      norm: "DVO 2008 | UV 1.8 | ÖNORM S 2127",
+      beschreibung: "Einmalig anfallende Abfälle (z. B. Ölabscheider, Schlämme, Asche, Industrieabfälle).",
+      aktiv: false,
+    },
+    {
+      id: "rbv_abbruch_asphalt",
+      icon: "🧱",
+      titel: "Abbruch / Asphalt / Recycling",
+      norm: "Recycling-BaustoffV (RBV) | Bohrkerne",
+      beschreibung: "Asphaltfräsgut, Bohrkerne vor Abbruch, Baurestmassen und Qualitätsklassen U-A / U-B.",
+      aktiv: false,
+    },
+    {
+      id: "deponie_identitaet",
+      icon: "🚛",
+      titel: "Deponie-Identitäts- & Kontrollprüfung",
+      norm: "DVO 2008 | ÖNORM S 2127 (ZT)",
+      beschreibung: "Identitätskontrolle und Kontrollprüfung auf Bodenaushub-, Baurestmassen- oder Reststoffdeponien.",
+      aktiv: false,
+    },
+  ];
+
   const LS_CFG_KEY = "pruefbau_offline_sync_cfg_v1";
   const LS_OPEN_ID_KEY = "pruefbau_offline_open_proj_id";
   const TOMBSTONE_GIT_PATH = "geloeschte_projekte.json";
 
-  // --- App-Zustand ---
+  // --- Zustand ---
   let db = null;
   let projekteCache = [];
+  let aktiverSachbereich = null;
+  let aktivesVerfahren = null;
   let aktivesProjekt = null;
   let aktiveFotos = [];
-  let deleteConfirmId = null;
+  let sbDeleteConfirmId = null;
   let syncLaeuft = false;
   let saveTimer = null;
 
-  // Kamera- & Zoom-Zustand
   let camStream = null;
   let camTrack = null;
   let camZoom = { level: 1.0, min: 1.0, max: 4.0, step: 0.1, digital: true, pinching: false };
   let fotoObjectUrls = [];
 
-  // --- DOM-Helfer ---
   const $ = (id) => document.getElementById(id);
 
   function showToast(msg, ms = 2800) {
@@ -82,10 +140,7 @@
 
   function heuteIso() {
     const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
   function formatWienUndUtc() {
@@ -103,15 +158,9 @@
         hour12: false,
       }).formatToParts(now);
       const get = (t) => (parts.find((p) => p.type === t) || {}).value || "00";
-      const wienStr = `${get("day")}.${get("month")}.${get("year")} ${get("hour")}:${get("minute")}:${get("second")}`;
-      return { wienStr, utcIso };
+      return { wienStr: `${get("day")}.${get("month")}.${get("year")} ${get("hour")}:${get("minute")}:${get("second")}`, utcIso };
     } catch (e) {
-      const dd = String(now.getDate()).padStart(2, "0");
-      const mm = String(now.getMonth() + 1).padStart(2, "0");
-      const hh = String(now.getHours()).padStart(2, "0");
-      const mi = String(now.getMinutes()).padStart(2, "0");
-      const ss = String(now.getSeconds()).padStart(2, "0");
-      return { wienStr: `${dd}.${mm}.${now.getFullYear()} ${hh}:${mi}:${ss}`, utcIso };
+      return { wienStr: `${String(now.getDate()).padStart(2, "0")}.${String(now.getMonth() + 1).padStart(2, "0")}.${now.getFullYear()} ${now.toTimeString().slice(0, 8)}`, utcIso };
     }
   }
 
@@ -128,10 +177,7 @@
   }
 
   function erzeugeProjektOrdnername(berichtNr, bv, pnDatumIso) {
-    const nr = bereinigeDateiname(berichtNr || "ÜK_Neu");
-    const bvClean = bereinigeDateiname(bv || "Bauvorhaben");
-    const dat = formatIsoZuDeDatum(pnDatumIso);
-    return `${nr} - ${bvClean} - ${dat}`;
+    return `${bereinigeDateiname(berichtNr || "ÜK_Neu")} - ${bereinigeDateiname(bv || "Bauvorhaben")} - ${formatIsoZuDeDatum(pnDatumIso)}`;
   }
 
   function parseZahlDe(val) {
@@ -152,9 +198,7 @@
   }
 
   function parseGpsText(txt) {
-    const s = String(txt || "").trim();
-    if (!s) return null;
-    const m = s.match(/(-?\d+[.,]\d+)\s*[,;\s/]+\s*(-?\d+[.,]\d+)/);
+    const m = String(txt || "").trim().match(/(-?\d+[.,]\d+)\s*[,;\s/]+\s*(-?\d+[.,]\d+)/);
     if (!m) return null;
     const lat = parseFloat(m[1].replace(",", "."));
     const lon = parseFloat(m[2].replace(",", "."));
@@ -162,15 +206,13 @@
     return { lat, lon };
   }
 
-  // --- IndexedDB-Schicht (permanenter Offline-Speicher am Tablet) ---
+  // --- IndexedDB ---
   function openDB() {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open("PruefbauOfflineDB", 1);
       req.onupgradeneeded = (e) => {
         const d = e.target.result;
-        if (!d.objectStoreNames.contains("projekte")) {
-          d.createObjectStore("projekte", { keyPath: "id" });
-        }
+        if (!d.objectStoreNames.contains("projekte")) d.createObjectStore("projekte", { keyPath: "id" });
         if (!d.objectStoreNames.contains("fotos")) {
           const fs = d.createObjectStore("fotos", { keyPath: "id" });
           fs.createIndex("projektId", "projektId", { unique: false });
@@ -183,8 +225,7 @@
 
   function idbGetAll(storeName) {
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, "readonly");
-      const req = tx.objectStore(storeName).getAll();
+      const req = db.transaction(storeName, "readonly").objectStore(storeName).getAll();
       req.onsuccess = () => resolve(req.result || []);
       req.onerror = () => reject(req.error);
     });
@@ -192,9 +233,7 @@
 
   function idbGetFotosForProject(projektId) {
     return new Promise((resolve, reject) => {
-      const tx = db.transaction("fotos", "readonly");
-      const idx = tx.objectStore("fotos").index("projektId");
-      const req = idx.getAll(projektId);
+      const req = db.transaction("fotos", "readonly").objectStore("fotos").index("projektId").getAll(projektId);
       req.onsuccess = () => resolve((req.result || []).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)));
       req.onerror = () => reject(req.error);
     });
@@ -230,7 +269,7 @@
     });
   }
 
-  // --- Sync-Konfiguration (lokal im Tablet-Speicher) ---
+  // --- Sync-Konfiguration ---
   function loadSyncCfg() {
     try {
       const raw = localStorage.getItem(LS_CFG_KEY);
@@ -250,9 +289,8 @@
     localStorage.setItem(LS_CFG_KEY, JSON.stringify(cfg));
   }
 
-  // --- Neues Projekt / Schicht / Schurf ---
+  // --- Datenmodelle ---
   function erzeugeNeueSchicht(schurfNr, idx, startTiefe = "0,00") {
-    const buchstabe = String.fromCharCode(97 + idx);
     return {
       von: startTiefe,
       bis: "",
@@ -262,7 +300,7 @@
       farbe3: "",
       geruch_wahl: "unauffällig",
       geruch_freitext: "",
-      qsp_nr: `${schurfNr}${buchstabe}`,
+      qsp_nr: `${schurfNr}${String.fromCharCode(97 + idx)}`,
       org_anteil: "keine",
       org_material: [],
       min_anteil: "keine",
@@ -272,13 +310,17 @@
     };
   }
 
-  function erzeugeNeuesProjekt(bauvorhaben) {
+  function erzeugeLeeresProjekt(bauvorhaben = "") {
     const { wienStr, utcIso } = formatWienUndUtc();
     const pnDatum = heuteIso();
     return {
       id: "proj_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
       bauvorhaben_voll: bauvorhaben.trim(),
       bericht_nr: "",
+      auftragsnummer: "",
+      auftraggeber_firma: "",
+      bauherr_name: "",
+      anfallsort_plz_ort: "",
       pn_datum: pnDatum,
       probenehmer: PROBENEHMER_LISTE[0],
       gesamtflaeche_m2: 0,
@@ -303,6 +345,7 @@
       dirty: true,
       lastSyncedAt: "",
       fotoCount: 0,
+      persisted: false,
     };
   }
 
@@ -326,7 +369,6 @@
     const gk = parseInt(sch.gk95, 10) || 2;
     const [gemisch, prozent] = PERZENTILKORN_MAP[gk] || PERZENTILKORN_MAP[2];
     const farben = [sch.farbe1, sch.farbe2, sch.farbe3].filter((f) => f && f.trim());
-    const farbeStr = farben.join("/");
     const geruch = sch.geruch_wahl === "Individuelle Eingabe" ? (sch.geruch_freitext || "unauffällig") : (sch.geruch_wahl || "unauffällig");
     const minOk = sch.min_anteil === "keine" || sch.min_anteil === "< 5%";
     const orgOk = sch.org_anteil === "keine" || sch.org_anteil === "< 1%";
@@ -335,7 +377,7 @@
     if (!minOk || !orgOk) bodenKlasse = "Verunreinigtes Aushubmaterial";
 
     const teile = [bodenKlasse];
-    if (farbeStr) teile.push(farbeStr);
+    if (farben.length) teile.push(farben.join("/"));
     teile.push(gemisch);
     if (sch.min_anteil && sch.min_anteil !== "keine") {
       const mats = (sch.min_material || []).join(", ");
@@ -375,7 +417,7 @@
           beschreibung: `Schurf ${s.schurf_nr}`,
           lat: String(s.lat),
           lon: String(s.lon),
-          zeitstempel: proj.zuletzt_gespeichert.slice(0, 16),
+          zeitstempel: (proj.zuletzt_gespeichert || "").slice(0, 16),
           maps_link: `https://www.google.com/maps?q=${s.lat},${s.lon}`,
         });
       }
@@ -417,19 +459,17 @@
         });
       }
     }
-
-    if (dfGps.length === 0) {
+    if (!dfGps.length) {
       dfGps.push({ schurf_kennung: "S1", beschreibung: "Schurf 1", lat: "", lon: "", zeitstempel: "", maps_link: "" });
     }
 
-    const abNums = new Set();
+    const abNums = new Set([1]);
     for (const s of proj.schuerfe_struktur || []) {
       for (const sch of s.schichten || []) {
         const n = parseInt(sch.ab_nr, 10);
         if (n >= 1) abNums.add(n);
       }
     }
-    const maxAb = abNums.size ? Math.max(...abNums) : 1;
 
     const jsonObj = {
       zuletzt_gespeichert: proj.zuletzt_gespeichert,
@@ -439,7 +479,7 @@
         aktiver_sachbereich: "UMWELTANALYTIK",
         aktives_umwelt_verfahren: "s2126_vor_aushub",
         bericht_nr: proj.bericht_nr || "",
-        auftragsnummer: "",
+        auftragsnummer: proj.auftragsnummer || "",
         ausstellungsdatum: proj.pn_datum || heuteIso(),
         kuerzel: "KK/WK",
         sachbearbeiter: "W. Krug",
@@ -451,10 +491,13 @@
         labor_auswahl: "Nievelt Labor GmbH (Höbersdorf)",
         bauvorhaben_voll: proj.bauvorhaben_voll || "",
         kurzbeschreibung_bv: "",
+        auftraggeber_firma: proj.auftraggeber_firma || "",
+        bauherr_name: proj.bauherr_name || "",
+        anfallsort_plz_ort: proj.anfallsort_plz_ort || "",
         bauwerk_typ: "Flächenbauwerken",
         auffaelligkeiten_text: proj.auffaelligkeiten_text || "---",
         abweichungen_plan_text: proj.abweichungen_plan_text || "---",
-        anzahl_ab: maxAb,
+        anzahl_ab: Math.max(...abNums),
         gps_im_bericht_drucken: false,
         erkannte_abfallinfo: null,
         gesamtflaeche_m2: Number(proj.gesamtflaeche_m2 || 0),
@@ -474,24 +517,14 @@
 
     const csvLines = ["schurf_kennung;beschreibung;lat;lon;zeitstempel;maps_link"];
     for (const r of dfGps) {
-      csvLines.push(
-        [r.schurf_kennung, r.beschreibung, r.lat, r.lon, r.zeitstempel, r.maps_link]
-          .map((v) => String(v || "").replace(/;/g, ","))
-          .join(";")
-      );
+      csvLines.push([r.schurf_kennung, r.beschreibung, r.lat, r.lon, r.zeitstempel, r.maps_link].map((v) => String(v || "").replace(/;/g, ",")).join(";"));
     }
-    const csvUtf8Bom = "\uFEFF" + csvLines.join("\r\n") + "\r\n";
-
-    return {
-      ordner,
-      jsonStr: JSON.stringify(jsonObj, null, 2),
-      csvStr: csvUtf8Bom,
-    };
+    return { ordner, jsonStr: JSON.stringify(jsonObj, null, 2), csvStr: "\uFEFF" + csvLines.join("\r\n") + "\r\n" };
   }
 
-  // --- Speichern in IndexedDB (sofort & offline-sicher) ---
+  // --- Lokales Speichern in IndexedDB ---
   async function speichereAktivesProjektLokal(markDirty = true) {
-    if (!aktivesProjekt) return;
+    if (!aktivesProjekt || !String(aktivesProjekt.bauvorhaben_voll || "").trim()) return;
     const { wienStr, utcIso } = formatWienUndUtc();
     aktivesProjekt.ordner_name = erzeugeProjektOrdnername(
       aktivesProjekt.bericht_nr,
@@ -501,13 +534,17 @@
     aktivesProjekt.zuletzt_gespeichert = wienStr;
     aktivesProjekt.zuletzt_gespeichert_utc = utcIso;
     aktivesProjekt.fotoCount = aktiveFotos.length;
+    aktivesProjekt.persisted = true;
     if (markDirty) aktivesProjekt.dirty = true;
+
     await idbPut("projekte", aktivesProjekt);
+    localStorage.setItem(LS_OPEN_ID_KEY, aktivesProjekt.id);
     const idx = projekteCache.findIndex((p) => p.id === aktivesProjekt.id);
     if (idx >= 0) projekteCache[idx] = aktivesProjekt;
     else projekteCache.unshift(aktivesProjekt);
-    updateProjectSaveStatusUI();
-    updateNetworkPill();
+
+    updateHeaderStatus();
+    renderSidebarProjects();
   }
 
   function scheduleLocalSave() {
@@ -517,7 +554,7 @@
     }, 180);
   }
 
-  // --- Pure-JS EXIF-GPS Parser (funktioniert 100% offline für Galerie- & Kamera-App-Fotos) ---
+  // --- EXIF-GPS Parser & Bild-Optimierung ---
   function leseExifGpsAusArrayBuffer(buf) {
     try {
       const view = new DataView(buf);
@@ -528,23 +565,15 @@
         offset += 2;
         if (marker === 0xffe1) {
           const segLen = view.getUint16(offset, false);
-          if (view.getUint32(offset + 2, false) !== 0x45786966) {
-            offset += segLen;
-            continue;
-          }
+          if (view.getUint32(offset + 2, false) !== 0x45786966) { offset += segLen; continue; }
           const tiffStart = offset + 8;
           const little = view.getUint16(tiffStart, false) === 0x4949;
-          const firstIfdOffset = view.getUint32(tiffStart + 4, little);
-          const ifd0 = tiffStart + firstIfdOffset;
+          const ifd0 = tiffStart + view.getUint32(tiffStart + 4, little);
           const entries = view.getUint16(ifd0, little);
           let gpsIfdOffset = null;
           for (let i = 0; i < entries; i++) {
             const eOff = ifd0 + 2 + i * 12;
-            const tag = view.getUint16(eOff, little);
-            if (tag === 0x8825) {
-              gpsIfdOffset = view.getUint32(eOff + 8, little);
-              break;
-            }
+            if (view.getUint16(eOff, little) === 0x8825) { gpsIfdOffset = view.getUint32(eOff + 8, little); break; }
           }
           if (!gpsIfdOffset) return null;
           const gpsStart = tiffStart + gpsIfdOffset;
@@ -552,13 +581,11 @@
           let latRef = "N", lonRef = "E", latDms = null, lonDms = null;
           const readRat3 = (valOff) => {
             const base = tiffStart + valOff;
-            const out = [];
-            for (let k = 0; k < 3; k++) {
+            return [0, 1, 2].map((k) => {
               const num = view.getUint32(base + k * 8, little);
               const den = view.getUint32(base + k * 8 + 4, little);
-              out.push(den ? num / den : 0);
-            }
-            return out;
+              return den ? num / den : 0;
+            });
           };
           for (let i = 0; i < gpsEntries; i++) {
             const eOff = gpsStart + 2 + i * 12;
@@ -575,19 +602,15 @@
           if (lonRef === "W") lon = -lon;
           if (!isFinite(lat) || !isFinite(lon) || (lat === 0 && lon === 0)) return null;
           return { lat: lat.toFixed(6), lon: lon.toFixed(6) };
-        } else if ((marker & 0xff00) !== 0xff00) {
-          break;
-        } else {
-          offset += view.getUint16(offset, false);
-        }
+        } else if ((marker & 0xff00) !== 0xff00) break;
+        else offset += view.getUint16(offset, false);
       }
     } catch (e) {}
     return null;
   }
 
-  // Bild auf max. 2000 px Kantenlänge als sauberes JPEG komprimieren (schnell & scharf im Word-Bericht)
   function bildDateiZuJpegBlob(fileOrBlob, maxDim = 2000) {
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
       const url = URL.createObjectURL(fileOrBlob);
       const img = new Image();
       img.onload = () => {
@@ -595,32 +618,21 @@
           let w = img.naturalWidth || img.width;
           let h = img.naturalHeight || img.height;
           if (w > maxDim || h > maxDim) {
-            const ratio = Math.min(maxDim / w, maxDim / h);
-            w = Math.round(w * ratio);
-            h = Math.round(h * ratio);
+            const r = Math.min(maxDim / w, maxDim / h);
+            w = Math.round(w * r);
+            h = Math.round(h * r);
           }
           const c = document.createElement("canvas");
           c.width = w;
           c.height = h;
-          const ctx = c.getContext("2d");
-          ctx.drawImage(img, 0, 0, w, h);
-          c.toBlob(
-            (blob) => {
-              URL.revokeObjectURL(url);
-              resolve(blob || fileOrBlob);
-            },
-            "image/jpeg",
-            0.88
-          );
-        } catch (err) {
+          c.getContext("2d").drawImage(img, 0, 0, w, h);
+          c.toBlob((blob) => { URL.revokeObjectURL(url); resolve(blob || fileOrBlob); }, "image/jpeg", 0.88);
+        } catch (e) {
           URL.revokeObjectURL(url);
           resolve(fileOrBlob);
         }
       };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error("Bild konnte nicht gelesen werden."));
-      };
+      img.onerror = () => { URL.revokeObjectURL(url); resolve(fileOrBlob); };
       img.src = url;
     });
   }
@@ -675,24 +687,21 @@
   async function verarbeiteAusgewaehlteDateien(fileList) {
     const files = Array.from(fileList || []).filter((f) => f && f.type.startsWith("image/"));
     if (!files.length) return;
-    let count = 0;
+    let cnt = 0;
     for (const f of files) {
       try {
         const ab = await f.arrayBuffer();
-        const exifGps = leseExifGpsAusArrayBuffer(ab);
-        await fuegeFotoSofortHinzu(f, f.name, exifGps);
-        count++;
+        await fuegeFotoSofortHinzu(f, f.name, leseExifGpsAusArrayBuffer(ab));
+        cnt++;
       } catch (e) {}
     }
-    if (count > 0) {
-      showToast(`✅ ${count} Foto(s) sofort offline gespeichert!`);
-      if (navigator.onLine && loadSyncCfg().token) {
-        syncProjektNachGitHub(aktivesProjekt, { silent: true });
-      }
+    if (cnt > 0) {
+      showToast(`✅ ${cnt} Foto(s) sofort automatisch übernommen!`);
+      if (navigator.onLine && loadSyncCfg().token) syncProjektNachGitHub(aktivesProjekt, { silent: true });
     }
   }
 
-  // --- Rückkamera mit optischem + digitalem Zoom & 2-Finger-Pinch ---
+  // --- Kamera & Zoom ---
   function updateZoomUI() {
     $("zoomValLabel").textContent = camZoom.level.toFixed(1).replace(".", ",") + "×";
     $("zoomModeBadge").textContent = camZoom.digital ? "Digital" : "Optisch";
@@ -701,14 +710,11 @@
     slider.max = String(camZoom.max);
     slider.step = String(camZoom.step);
     slider.value = String(camZoom.level.toFixed(2));
-
     document.querySelectorAll(".zoom-preset").forEach((btn) => {
       const z = parseFloat(btn.getAttribute("data-zoom"));
-      const ok = z >= camZoom.min - 0.01 && z <= camZoom.max + 0.01;
-      btn.style.display = ok ? "" : "none";
+      btn.style.display = (z >= camZoom.min - 0.01 && z <= camZoom.max + 0.01) ? "" : "none";
       btn.classList.toggle("aktiv", Math.abs(camZoom.level - z) < 0.08);
     });
-
     const vid = $("camVideo");
     if (camZoom.digital && camZoom.level > 1.005) {
       vid.style.transform = `scale(${camZoom.level.toFixed(3)})`;
@@ -724,7 +730,6 @@
     const rounded = Math.round(clamped * 20) / 20;
     camZoom.level = rounded;
     camZoom.pinching = Boolean(isPinch);
-
     if (!camZoom.digital && camTrack && camTrack.readyState === "live") {
       try {
         await camTrack.applyConstraints({ advanced: [{ zoom: rounded }] });
@@ -754,7 +759,7 @@
   async function startKamera() {
     stopKamera();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showToast("⚠️ Direkt-Kamera nicht verfügbar – nutze 'Tablet-Kamera-App'.", 4000);
+      showToast("⚠️ Direkt-Kamera nicht verfügbar – nutze 'Tablet-Kamera-App'.", 3500);
       return;
     }
     const versuche = [
@@ -765,23 +770,15 @@
       { video: true, audio: false },
     ];
     for (const c of versuche) {
-      try {
-        camStream = await navigator.mediaDevices.getUserMedia(c);
-        break;
-      } catch (e) {}
+      try { camStream = await navigator.mediaDevices.getUserMedia(c); break; } catch (e) {}
     }
-    if (!camStream) {
-      showToast("⚠️ Kamera-Zugriff verweigert oder nicht verfügbar.", 4000);
-      return;
-    }
-    const vid = $("camVideo");
-    vid.srcObject = camStream;
+    if (!camStream) { showToast("⚠️ Kamera-Zugriff nicht verfügbar.", 3500); return; }
+    $("camVideo").srcObject = camStream;
     $("liveCamPanel").classList.remove("hidden");
 
     const tracks = camStream.getVideoTracks();
     camTrack = tracks.length ? tracks[0] : null;
     camZoom = { level: 1.0, min: 1.0, max: 4.0, step: 0.1, digital: true, pinching: false };
-
     if (camTrack && typeof camTrack.getCapabilities === "function") {
       try {
         const caps = camTrack.getCapabilities();
@@ -801,32 +798,26 @@
   async function fotoAusLiveKameraAufnehmen() {
     const vid = $("camVideo");
     if (!vid || !vid.videoWidth || !vid.videoHeight) return;
-    const vw = vid.videoWidth;
-    const vh = vid.videoHeight;
+    const vw = vid.videoWidth, vh = vid.videoHeight;
     const c = document.createElement("canvas");
     c.width = vw;
     c.height = vh;
     const ctx = c.getContext("2d");
-
     if (camZoom.digital && camZoom.level > 1.005) {
-      const cw = vw / camZoom.level;
-      const ch = vh / camZoom.level;
+      const cw = vw / camZoom.level, ch = vh / camZoom.level;
       ctx.drawImage(vid, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, vw, vh);
     } else {
       ctx.drawImage(vid, 0, 0, vw, vh);
     }
-
     const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.9));
     if (!blob) return;
     const schurf = aktivesProjekt.schuerfe_struktur[aktivesProjekt.aktiver_schurf_idx];
     await fuegeFotoSofortHinzu(blob, `S${schurf.schurf_nr}.jpg`, null);
     showToast(`📸 Foto für Schurf ${schurf.schurf_nr} sofort gespeichert!`);
-    if (navigator.onLine && loadSyncCfg().token) {
-      syncProjektNachGitHub(aktivesProjekt, { silent: true });
-    }
+    if (navigator.onLine && loadSyncCfg().token) syncProjektNachGitHub(aktivesProjekt, { silent: true });
   }
 
-  // --- GitHub Git Data API Sync (1:1 kompatibel mit projekt_sync.py) ---
+  // --- GitHub Sync ---
   async function gitBlobSha1Hex(uint8) {
     const header = new TextEncoder().encode(`blob ${uint8.byteLength}\0`);
     const combined = new Uint8Array(header.length + uint8.length);
@@ -838,15 +829,11 @@
 
   function uint8ToBase64(uint8) {
     let bin = "";
-    const chunk = 0x8000;
-    for (let i = 0; i < uint8.length; i += chunk) {
-      bin += String.fromCharCode.apply(null, uint8.subarray(i, i + chunk));
-    }
+    for (let i = 0; i < uint8.length; i += 0x8000) bin += String.fromCharCode.apply(null, uint8.subarray(i, i + 0x8000));
     return btoa(bin);
   }
 
   async function ghReq(cfg, method, endpoint, payload = null) {
-    const url = `https://api.github.com/repos/${cfg.repo}${endpoint}`;
     const opts = {
       method,
       headers: {
@@ -859,7 +846,7 @@
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(payload);
     }
-    const resp = await fetch(url, opts);
+    const resp = await fetch(`https://api.github.com/repos/${cfg.repo}${endpoint}`, opts);
     if (!resp.ok) {
       const txt = await resp.text().catch(() => "");
       if (resp.status === 401) throw new Error("GitHub-Token ungültig (HTTP 401).");
@@ -868,35 +855,23 @@
       err.status = resp.status;
       throw err;
     }
-    if (resp.status === 204) return {};
-    return await resp.json();
+    return resp.status === 204 ? {} : await resp.json();
   }
 
   async function stelleBranchSicher(cfg) {
-    try {
-      const refData = await ghReq(cfg, "GET", `/git/ref/heads/${cfg.branch}`);
-      return refData.object.sha;
-    } catch (e) {
-      if (e.status !== 404) throw e;
-    }
+    try { return (await ghReq(cfg, "GET", `/git/ref/heads/${cfg.branch}`)).object.sha; }
+    catch (e) { if (e.status !== 404) throw e; }
     const readme = new TextEncoder().encode("# PRÜFBAU Projekt-Synchronisation\n");
     const bResp = await ghReq(cfg, "POST", "/git/blobs", { content: uint8ToBase64(readme), encoding: "base64" });
-    const tResp = await ghReq(cfg, "POST", "/git/trees", {
-      tree: [{ path: "README.md", mode: "100644", type: "blob", sha: bResp.sha }],
-    });
-    const cResp = await ghReq(cfg, "POST", "/git/commits", {
-      message: "Initialisiere PRUEFBAU Projekt-Sync Branch",
-      tree: tResp.sha,
-      parents: [],
-    });
+    const tResp = await ghReq(cfg, "POST", "/git/trees", { tree: [{ path: "README.md", mode: "100644", type: "blob", sha: bResp.sha }] });
+    const cResp = await ghReq(cfg, "POST", "/git/commits", { message: "Initialisiere PRUEFBAU Projekt-Sync Branch", tree: tResp.sha, parents: [] });
     await ghReq(cfg, "POST", "/git/refs", { ref: `refs/heads/${cfg.branch}`, sha: cResp.sha });
     return cResp.sha;
   }
 
   async function holeRemoteZustand(cfg) {
     const headSha = await stelleBranchSicher(cfg);
-    const cData = await ghReq(cfg, "GET", `/git/commits/${headSha}`);
-    const baseTreeSha = cData.tree.sha;
+    const baseTreeSha = (await ghReq(cfg, "GET", `/git/commits/${headSha}`)).tree.sha;
     const tData = await ghReq(cfg, "GET", `/git/trees/${baseTreeSha}?recursive=1`);
     const blobs = {};
     for (const item of tData.tree || []) {
@@ -908,11 +883,11 @@
   async function syncProjektNachGitHub(proj, { silent = false } = {}) {
     const cfg = loadSyncCfg();
     if (!cfg.token) {
-      if (!silent) showToast("⚙️ Bitte zuerst einmalig dein GitHub-Token unter 'Setup' eintragen.", 4000);
+      if (!silent) { openSidebar(); $("sbTokenExpander").open = true; showToast("⚙️ Bitte zuerst einmalig dein GitHub-Token im Projekt-Manager speichern.", 4000); }
       return false;
     }
     if (!navigator.onLine) {
-      if (!silent) showToast("📴 Aktuell offline – Daten bleiben sicher am Tablet gespeichert.", 3500);
+      if (!silent) showToast("📴 Aktuell offline – Projekt bleibt sicher am Tablet gespeichert.", 3500);
       return false;
     }
     if (syncLaeuft) return false;
@@ -921,40 +896,27 @@
       const fotos = await idbGetFotosForProject(proj.id);
       const { ordner, jsonStr, csvStr } = baueProjektExportDateien(proj, fotos);
       const enc = new TextEncoder();
-
       const dateien = [
         { gitPath: `Projekte/${ordner}/projektdaten.json`, bytes: enc.encode(jsonStr) },
         { gitPath: `Projekte/${ordner}/schurf_koordinaten.csv`, bytes: enc.encode(csvStr) },
       ];
       for (const f of fotos) {
-        const ab = await f.blob.arrayBuffer();
-        dateien.push({ gitPath: `Projekte/${ordner}/fotos/${f.datei}`, bytes: new Uint8Array(ab) });
+        dateien.push({ gitPath: `Projekte/${ordner}/fotos/${f.datei}`, bytes: new Uint8Array(await f.blob.arrayBuffer()) });
       }
-
-      for (const d of dateien) {
-        d.sha = await gitBlobSha1Hex(d.bytes);
-      }
+      for (const d of dateien) d.sha = await gitBlobSha1Hex(d.bytes);
 
       let hochgeladen = 0;
       for (let attempt = 0; attempt < 3; attempt++) {
         const { headSha, baseTreeSha, blobs } = await holeRemoteZustand(cfg);
         const changed = dateien.filter((d) => blobs[d.gitPath] !== d.sha);
         if (!changed.length) break;
-
         const treeEntries = [];
         for (const d of changed) {
-          const bResp = await ghReq(cfg, "POST", "/git/blobs", {
-            content: uint8ToBase64(d.bytes),
-            encoding: "base64",
-          });
+          const bResp = await ghReq(cfg, "POST", "/git/blobs", { content: uint8ToBase64(d.bytes), encoding: "base64" });
           treeEntries.push({ path: d.gitPath, mode: "100644", type: "blob", sha: bResp.sha });
         }
         const tResp = await ghReq(cfg, "POST", "/git/trees", { base_tree: baseTreeSha, tree: treeEntries });
-        const cResp = await ghReq(cfg, "POST", "/git/commits", {
-          message: `Sync Offline-Tablet: ${ordner}`,
-          tree: tResp.sha,
-          parents: [headSha],
-        });
+        const cResp = await ghReq(cfg, "POST", "/git/commits", { message: `Sync Offline-Tablet: ${ordner}`, tree: tResp.sha, parents: [headSha] });
         try {
           await ghReq(cfg, "PATCH", `/git/refs/heads/${cfg.branch}`, { sha: cResp.sha, force: false });
           hochgeladen = changed.length;
@@ -973,9 +935,9 @@
       if (idx >= 0) projekteCache[idx] = proj;
 
       if (!silent) showToast(`☁️ Hochgeladen (${hochgeladen} Datei/en) – in ~1 Min. auch am PC!`);
-      updateNetworkPill();
-      updateProjectSaveStatusUI();
-      renderProjectList();
+      updateHeaderStatus();
+      renderSidebarProjects();
+      renderStartResumeCard();
       return true;
     } catch (err) {
       if (!silent) showToast(`⚠️ Sync-Fehler: ${err.message}`, 4500);
@@ -988,7 +950,7 @@
   async function syncAlleOffenenProjekte({ silent = false } = {}) {
     const cfg = loadSyncCfg();
     if (!cfg.token) {
-      if (!silent) showToast("⚙️ Bitte zuerst unter 'Setup' einmalig dein GitHub-Token speichern.", 4000);
+      if (!silent) { openSidebar(); $("sbTokenExpander").open = true; showToast("⚙️ Bitte zuerst einmalig dein GitHub-Token speichern.", 4000); }
       return;
     }
     if (!navigator.onLine) {
@@ -1000,17 +962,13 @@
       if (!silent) showToast("✅ Alle Offline-Projekte sind bereits in der Cloud synchronisiert!");
       return;
     }
-    if (!silent) showToast(`☁️ Lade ${offene.length} Offline-Projekt(e) hoch...`, 4000);
+    if (!silent) showToast(`☁️ Lade ${offene.length} Offline-Projekt(e) hoch...`, 3500);
     let okCount = 0;
     for (const p of offene) {
-      const ok = await syncProjektNachGitHub(p, { silent: true });
-      if (ok) okCount++;
+      if (await syncProjektNachGitHub(p, { silent: true })) okCount++;
     }
-    if (okCount > 0) {
-      showToast(`✅ ${okCount} Projekt(e) hochgeladen – landen in ~1 Min. im PC-Ordner!`, 4000);
-    } else if (!silent) {
-      showToast("⚠️ Upload fehlgeschlagen – bitte WLAN & Setup-Token prüfen.", 4000);
-    }
+    if (okCount > 0) showToast(`✅ ${okCount} Projekt(e) hochgeladen – landen in ~1 Min. im PC-Ordner!`, 4000);
+    else if (!silent) showToast("⚠️ Upload fehlgeschlagen – bitte WLAN & GitHub-Token prüfen.", 4000);
   }
 
   async function loescheProjektAuchInCloud(ordnerName) {
@@ -1026,25 +984,36 @@
         try { tombstones = JSON.parse(atob((tb.content || "").replace(/\s+/g, ""))); } catch (e) {}
       }
       tombstones[ordnerName] = new Date().toISOString();
-      const tombBytes = new TextEncoder().encode(JSON.stringify(tombstones, null, 2));
       const tombBlob = await ghReq(cfg, "POST", "/git/blobs", {
-        content: uint8ToBase64(tombBytes),
+        content: uint8ToBase64(new TextEncoder().encode(JSON.stringify(tombstones, null, 2))),
         encoding: "base64",
       });
       const entries = toDel.map((gp) => ({ path: gp, mode: "100644", type: "blob", sha: null }));
       entries.push({ path: TOMBSTONE_GIT_PATH, mode: "100644", type: "blob", sha: tombBlob.sha });
       const tResp = await ghReq(cfg, "POST", "/git/trees", { base_tree: baseTreeSha, tree: entries });
-      const cResp = await ghReq(cfg, "POST", "/git/commits", {
-        message: `Loesche Projekt: ${ordnerName}`,
-        tree: tResp.sha,
-        parents: [headSha],
-      });
+      const cResp = await ghReq(cfg, "POST", "/git/commits", { message: `Loesche Projekt: ${ordnerName}`, tree: tResp.sha, parents: [headSha] });
       await ghReq(cfg, "PATCH", `/git/refs/heads/${cfg.branch}`, { sha: cResp.sha, force: false });
     } catch (e) {}
   }
 
-  // --- UI Rendering ---
-  function updateNetworkPill() {
+  // --- Sidebar Steuerung ---
+  function openSidebar() {
+    $("stSidebar").classList.add("open");
+    $("sidebarBackdrop").classList.remove("hidden");
+    const cfg = loadSyncCfg();
+    $("cfgToken").value = cfg.token;
+    $("cfgRepo").value = cfg.repo;
+    $("cfgBranch").value = cfg.branch;
+    renderSidebarProjects();
+  }
+
+  function closeSidebar() {
+    $("stSidebar").classList.remove("open");
+    $("sidebarBackdrop").classList.add("hidden");
+  }
+
+  // --- Status- & View-Rendering ---
+  function updateHeaderStatus() {
     const pill = $("netStatusPill");
     const pending = projekteCache.filter((p) => p.dirty).length;
     if (navigator.onLine) {
@@ -1054,122 +1023,155 @@
       pill.className = "pill pill-offline";
       pill.textContent = pending ? `🟠 Offline · 💾 ${pending} lokal` : "🟠 Offline-Modus";
     }
-  }
 
-  function updateProjectSaveStatusUI() {
-    if (!aktivesProjekt) return;
-    const el = $("projSaveStatus");
-    if (aktivesProjekt.dirty) {
-      el.style.color = "#92400e";
-      el.textContent = `💾 Lokal am Tablet (${aktivesProjekt.zuletzt_gespeichert.slice(11)}) · wartet auf Cloud-Sync`;
-    } else {
-      el.style.color = "#166534";
-      el.textContent = `☁️ Gespeichert & synchron (${(aktivesProjekt.lastSyncedAt || aktivesProjekt.zuletzt_gespeichert).slice(11)})`;
-    }
-  }
-
-  function renderBanner() {
     const cfg = loadSyncCfg();
-    const area = $("bannerArea");
-    if (!cfg.token) {
-      area.innerHTML = `<div class="alert alert-warn">⚙️ <strong>Einmaliger Hinweis:</strong> Tippe oben rechts auf <strong>⚙️ Setup</strong> und hinterlege dein GitHub-Token, damit deine Offline-Projekte im Firmen-WLAN automatisch in die Cloud & auf deinen PC geladen werden.</div>`;
-    } else {
-      area.innerHTML = "";
+    $("sbSyncStatus").innerHTML = cfg.token
+      ? (pending ? `✅ Token aktiv · <strong>${pending} Projekt(e) warten auf Upload</strong>` : "✅ Verbunden mit privatem GitHub-Speicher (<code>projekte-daten</code>).")
+      : "⚪ Noch nicht eingerichtet – bitte unten einmalig deinen GitHub-Token speichern.";
+
+    $("topSetupNotice").innerHTML = cfg.token
+      ? ""
+      : `<div class="st-alert st-alert-info" style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <span>⚙️ <strong>Einmalige Sync-Einrichtung:</strong> Bitte im Projekt-Manager (links oben <strong>»</strong>) dein GitHub-Token hinterlegen, damit deine Offline-Projekte im Firmen-WLAN automatisch auf deinen PC synchronisiert werden.</span>
+          <button type="button" id="btnQuickOpenToken" class="st-btn st-btn-sm">⚙️ Jetzt einrichten</button>
+        </div>`;
+    const qBtn = $("btnQuickOpenToken");
+    if (qBtn) qBtn.addEventListener("click", () => { openSidebar(); $("sbTokenExpander").open = true; });
+
+    if (aktivesProjekt && aktivesProjekt.bauvorhaben_voll) {
+      $("sbFolderCaption").innerHTML = `Projektordner:<br><code>Projekte/${escapeHtml(aktivesProjekt.ordner_name)}</code>`;
+      const zeit = (aktivesProjekt.zuletzt_gespeichert || "").slice(11);
+      const syncTag = aktivesProjekt.dirty ? " · 📴 lokal am Tablet" : " · ☁️ synchronisiert";
+      $("topActiveInfo").textContent = `${SACHBEREICH_ICONS[aktiverSachbereich] || "🌱 UMWELTANALYTIK"} · 💾 Gespeichert: ${zeit}${syncTag}`;
+    } else if (aktiverSachbereich) {
+      $("sbFolderCaption").innerHTML = `Projektordner:<br><code>Projekte/—</code>`;
+      $("topActiveInfo").textContent = `Aktiver Sachbereich: ${SACHBEREICH_ICONS[aktiverSachbereich] || aktiverSachbereich}`;
     }
   }
 
-  function renderProjectList() {
-    const listEl = $("projectList");
+  function renderStartResumeCard() {
+    const wrap = $("resumeLastCardWrap");
     const sorted = [...projekteCache].sort((a, b) => (b.zuletzt_gespeichert_utc || "").localeCompare(a.zuletzt_gespeichert_utc || ""));
-    if (!sorted.length) {
-      listEl.innerHTML = `<p style="color:#64748b; margin:6px 0;">Noch keine Offline-Projekte auf diesem Tablet gespeichert. Trage oben einfach ein Bauvorhaben ein und tippe auf <strong>➡️ Projekt starten</strong>.</p>`;
+    if (!sorted.length) { wrap.innerHTML = ""; return; }
+    const p = sorted[0];
+    const badge = p.dirty ? "📴 Offline gespeichert (wartet auf WLAN)" : "☁️ Synchronisiert";
+    wrap.innerHTML = `
+      <div class="st-box" style="display:grid; grid-template-columns: 2.6fr 1.2fr; gap:12px; align-items:center;">
+        <div>
+          <div style="font-weight:700; font-size:15px;">📂 Zuletzt bearbeitetes Projekt: ${escapeHtml(p.bauvorhaben_voll || p.ordner_name)}</div>
+          <div class="st-caption" style="margin:3px 0 0;">
+            Ordner: <code>${escapeHtml(p.ordner_name)}</code> · Gespeichert: <strong>${escapeHtml(p.zuletzt_gespeichert || "—")}</strong> · ${(p.schuerfe_struktur || []).length} Schurf/Schürfe · ${p.fotoCount || 0} Foto(s) · ${badge}
+          </div>
+        </div>
+        <button type="button" id="btnResumeLast" class="st-btn st-btn-primary st-btn-full">▶️ Projekt fortsetzen</button>
+      </div>`;
+    $("btnResumeLast").addEventListener("click", () => oeffneProjektNachId(p.id));
+  }
+
+  function renderSidebarProjects() {
+    const wrap = $("sbProjectSelectWrap");
+    const filter = ($("sbSearch").value || "").trim().toLowerCase();
+    const list = [...projekteCache]
+      .sort((a, b) => (b.zuletzt_gespeichert_utc || "").localeCompare(a.zuletzt_gespeichert_utc || ""))
+      .filter((p) => !filter || (p.ordner_name || "").toLowerCase().includes(filter) || (p.bauvorhaben_voll || "").toLowerCase().includes(filter));
+
+    if (!list.length) {
+      sbDeleteConfirmId = null;
+      wrap.innerHTML = `<div class="st-caption">Keine gespeicherten Projekte gefunden.</div>`;
       return;
     }
 
-    listEl.innerHTML = sorted
-      .map((p) => {
-        const badge = p.dirty
-          ? `<span class="pill pill-offline">📴 Offline lokal (noch nicht hochgeladen)</span>`
-          : `<span class="pill pill-synced">☁️ Synchronisiert (${escapeHtml((p.lastSyncedAt || "").slice(0, 16))})</span>`;
-        const isConfirming = deleteConfirmId === p.id;
-        return `
-        <div class="proj-item">
-          <div class="row-between">
-            <strong style="font-size:16px; color:#002B49;">${escapeHtml(p.bauvorhaben_voll || p.ordner_name)}</strong>
-            ${badge}
-          </div>
-          <div style="font-size:13px; color:#475569;">
-            Ordner: <code>${escapeHtml(p.ordner_name)}</code> ·
-            ${(p.schuerfe_struktur || []).length} Schurf/Schürfe ·
-            ${p.fotoCount || 0} Foto(s) ·
-            Gespeichert: ${escapeHtml(p.zuletzt_gespeichert || "")}
-          </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary btn-sm" data-open-proj="${p.id}">📂 Öffnen & weiterarbeiten</button>
-            <button type="button" class="btn btn-navy btn-sm" data-sync-proj="${p.id}">☁️ Jetzt hochladen</button>
-            <button type="button" class="btn btn-sm" data-del-step1="${p.id}">🗑️ Löschen...</button>
-          </div>
-          ${
-            isConfirming
-              ? `<div class="alert alert-err" style="margin:6px 0 0;">
-                  <div>⚠️ <strong>Doppelte Bestätigung:</strong> Projekt <em>${escapeHtml(p.bauvorhaben_voll)}</em> wirklich endgültig löschen (am Tablet & wenn online auch in Cloud/PC)?</div>
-                  <label style="display:flex; align-items:center; gap:8px; margin:8px 0; font-size:13px; cursor:pointer;">
-                    <input type="checkbox" id="chkDel_${p.id}" style="width:20px; height:20px;" />
-                    Ja, ich bin sicher – unwiderruflich löschen
-                  </label>
-                  <div style="display:flex; gap:8px;">
-                    <button type="button" class="btn btn-danger btn-sm" id="btnDelFinal_${p.id}" data-del-final="${p.id}" disabled>🗑️ Endgültig löschen</button>
-                    <button type="button" class="btn btn-sm" data-del-cancel="${p.id}">Abbrechen</button>
-                  </div>
-                </div>`
-              : ""
-          }
-        </div>`;
-      })
-      .join("");
+    const prevSel = $("sbProjectSelect") ? $("sbProjectSelect").value : (aktivesProjekt && aktivesProjekt.persisted ? aktivesProjekt.id : list[0].id);
+    const selVal = list.some((x) => x.id === prevSel) ? prevSel : list[0].id;
+    const selObj = list.find((x) => x.id === selVal) || list[0];
+    const isDel = sbDeleteConfirmId === selObj.id;
 
-    listEl.querySelectorAll("[data-open-proj]").forEach((btn) => {
-      btn.addEventListener("click", () => oeffneProjekt(btn.getAttribute("data-open-proj")));
+    const opts = list.map((p) => `<option value="${p.id}" ${p.id === selVal ? "selected" : ""}>${p.dirty ? "📴 " : "☁️ "}${escapeHtml(p.ordner_name)}</option>`).join("");
+    wrap.innerHTML = `
+      <label class="st-label" for="sbProjectSelect">Projekte am Tablet:</label>
+      <select id="sbProjectSelect" style="margin-bottom:8px;">${opts}</select>
+      <button type="button" id="btnSbLoad" class="st-btn st-btn-full" style="margin-bottom:8px;">📂 Projekt laden &amp; weiterbearbeiten</button>
+      <button type="button" id="btnSbDel1" class="st-btn st-btn-full">🗑️ Gewähltes Projekt löschen...</button>
+      ${
+        isDel
+          ? `<div class="st-alert st-alert-err" style="margin-top:8px;">
+              <div>⚠️ <strong>Sicherheitsabfrage:</strong><br>Projekt <code>${escapeHtml(selObj.ordner_name)}</code> wirklich dauerhaft löschen (am Tablet &amp; Cloud/PC)?</div>
+              <label style="display:flex; align-items:center; gap:8px; margin:8px 0; font-size:13px; cursor:pointer;">
+                <input type="checkbox" id="sbDelChk" style="width:18px; height:18px;" />
+                Ja, ich bin sicher – unwiderruflich löschen
+              </label>
+              <div class="grid-2" style="gap:6px;">
+                <button type="button" id="btnSbDelFinal" class="st-btn st-btn-primary st-btn-sm" disabled>🗑️ Endgültig</button>
+                <button type="button" id="btnSbDelCancel" class="st-btn st-btn-sm">Abbrechen</button>
+              </div>
+            </div>`
+          : ""
+      }`;
+
+    $("sbProjectSelect").addEventListener("change", () => { sbDeleteConfirmId = null; renderSidebarProjects(); });
+    $("btnSbLoad").addEventListener("click", async () => {
+      sbDeleteConfirmId = null;
+      await oeffneProjektNachId($("sbProjectSelect").value);
+      closeSidebar();
     });
-    listEl.querySelectorAll("[data-sync-proj]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const p = projekteCache.find((x) => x.id === btn.getAttribute("data-sync-proj"));
-        if (p) syncProjektNachGitHub(p, { silent: false });
+    $("btnSbDel1").addEventListener("click", () => {
+      sbDeleteConfirmId = $("sbProjectSelect").value;
+      renderSidebarProjects();
+    });
+    if (isDel) {
+      $("sbDelChk").addEventListener("change", () => { $("btnSbDelFinal").disabled = !$("sbDelChk").checked; });
+      $("btnSbDelCancel").addEventListener("click", () => { sbDeleteConfirmId = null; renderSidebarProjects(); });
+      $("btnSbDelFinal").addEventListener("click", async () => {
+        const delId = selObj.id;
+        const delOrdner = selObj.ordner_name;
+        const wasSynced = !selObj.dirty;
+        sbDeleteConfirmId = null;
+        await idbDeleteProjectAndFotos(delId);
+        projekteCache = projekteCache.filter((x) => x.id !== delId);
+        if (localStorage.getItem(LS_OPEN_ID_KEY) === delId) localStorage.removeItem(LS_OPEN_ID_KEY);
+        if (aktivesProjekt && aktivesProjekt.id === delId) {
+          aktivesProjekt = null;
+          aktiveFotos = [];
+          aktiverSachbereich = null;
+          aktivesVerfahren = null;
+          renderView();
+        }
+        if (wasSynced) await loescheProjektAuchInCloud(delOrdner);
+        updateHeaderStatus();
+        renderSidebarProjects();
+        renderStartResumeCard();
+        showToast("🗑️ Projekt dauerhaft gelöscht.");
       });
-    });
-    listEl.querySelectorAll("[data-del-step1]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        deleteConfirmId = btn.getAttribute("data-del-step1");
-        renderProjectList();
-      });
-    });
-    listEl.querySelectorAll("[data-del-cancel]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        deleteConfirmId = null;
-        renderProjectList();
-      });
-    });
-    if (deleteConfirmId) {
-      const chk = $(`chkDel_${deleteConfirmId}`);
-      const btnFin = $(`btnDelFinal_${deleteConfirmId}`);
-      if (chk && btnFin) {
-        chk.addEventListener("change", () => {
-          btnFin.disabled = !chk.checked;
-        });
-        btnFin.addEventListener("click", async () => {
-          const id = deleteConfirmId;
-          const p = projekteCache.find((x) => x.id === id);
-          deleteConfirmId = null;
-          await idbDeleteProjectAndFotos(id);
-          projekteCache = projekteCache.filter((x) => x.id !== id);
-          if (localStorage.getItem(LS_OPEN_ID_KEY) === id) localStorage.removeItem(LS_OPEN_ID_KEY);
-          if (p && !p.dirty) await loescheProjektAuchInCloud(p.ordner_name);
-          updateNetworkPill();
-          renderProjectList();
-          showToast("🗑️ Projekt dauerhaft gelöscht.");
-        });
-      }
     }
+  }
+
+  function renderVerfahrenGrid() {
+    $("verfahrenGrid").innerHTML = UMWELT_VERFAHREN.map((v) => {
+      const badge = v.aktiv ? "✅ Aktiv (Offline bereit)" : "🚧 Vorbereitet";
+      const btnCls = v.aktiv ? "st-btn st-btn-primary st-btn-full" : "st-btn st-btn-full";
+      const btnTxt = v.aktiv ? `🚀 ${v.titel} öffnen` : `📂 ${v.titel} (Vorbereitet)`;
+      return `
+        <div class="st-box" style="display:flex; flex-direction:column; justify-content:space-between; margin-bottom:0;">
+          <div>
+            <h4 style="margin:0 0 4px; font-size:17px;">${v.icon} ${escapeHtml(v.titel)}</h4>
+            <div class="st-caption"><strong>${escapeHtml(v.norm)}</strong> · ${badge}</div>
+            <p style="font-size:14px; margin:8px 0 14px;">${escapeHtml(v.beschreibung)}</p>
+          </div>
+          <button type="button" class="${btnCls}" data-verf-id="${v.id}">${escapeHtml(btnTxt)}</button>
+        </div>`;
+    }).join("");
+
+    $("verfahrenGrid").querySelectorAll("[data-verf-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const vid = btn.getAttribute("data-verf-id");
+        aktivesVerfahren = vid;
+        if (vid === "s2126_vor_aushub" && !aktivesProjekt) {
+          aktivesProjekt = erzeugeLeeresProjekt("");
+          aktiveFotos = [];
+        }
+        renderView();
+      });
+    });
   }
 
   function renderAbKategorien() {
@@ -1182,18 +1184,15 @@
       }
     }
     const maxAb = Math.max(...abSet);
-    const wrap = $("abKategorienArea");
     const items = [];
     for (let k = 1; k <= maxAb; k++) {
       const key = String(k);
       if (!aktivesProjekt.ab_kategorien_basis[key]) aktivesProjekt.ab_kategorien_basis[key] = AUSHUBKATEGORIEN[0];
-      const opts = AUSHUBKATEGORIEN.map(
-        (kat) => `<option value="${escapeHtml(kat)}" ${aktivesProjekt.ab_kategorien_basis[key] === kat ? "selected" : ""}>${escapeHtml(kat)}</option>`
-      ).join("");
-      items.push(`<div><label class="field-label">Aushubkategorie AB ${k}:</label><select data-ab-kat="${key}">${opts}</select></div>`);
+      const opts = AUSHUBKATEGORIEN.map((kat) => `<option value="${escapeHtml(kat)}" ${aktivesProjekt.ab_kategorien_basis[key] === kat ? "selected" : ""}>${escapeHtml(kat)}</option>`).join("");
+      items.push(`<div><label class="st-label">Aushubkategorie AB ${k}:</label><select data-ab-kat="${key}">${opts}</select></div>`);
     }
-    wrap.innerHTML = `<div class="grid-2">${items.join("")}</div>`;
-    wrap.querySelectorAll("[data-ab-kat]").forEach((sel) => {
+    $("abKategorienArea").innerHTML = `<div class="grid-2">${items.join("")}</div>`;
+    $("abKategorienArea").querySelectorAll("[data-ab-kat]").forEach((sel) => {
       sel.addEventListener("change", () => {
         aktivesProjekt.ab_kategorien_basis[sel.getAttribute("data-ab-kat")] = sel.value;
         scheduleLocalSave();
@@ -1216,9 +1215,7 @@
     const warns = [];
     for (const [ab, set] of Object.entries(abKlassen)) {
       if (set.has("Oberboden") && set.has("Bodenaushubmaterial")) {
-        warns.push(
-          `<div class="alert alert-warn">⚠️ <strong>AB ${escapeHtml(ab)}:</strong> Oberboden (Regelfall A1) und Bodenaushubmaterial (Regelfall A2) sind demselben Aushubbereich zugeordnet. Bitte prüfen, ob sie getrennt gehören!</div>`
-        );
+        warns.push(`<div class="st-alert st-alert-warn">⚠️ <strong>AB ${escapeHtml(ab)}:</strong> Oberboden (Regelfall A1) und Bodenaushubmaterial (Regelfall A2) sind demselben Aushubbereich zugeordnet. Bitte prüfen!</div>`);
       }
     }
     $("plausiWarnings").innerHTML = warns.join("");
@@ -1234,8 +1231,9 @@
       .map((s, idx) => {
         const sTag = `S${s.schurf_nr}`;
         const fCnt = aktiveFotos.filter((f) => f.schurf === sTag).length;
-        const fBadge = fCnt ? ` · 📸 ${fCnt}` : "";
-        return `<button type="button" class="schurf-tab ${idx === aktivesProjekt.aktiver_schurf_idx ? "aktiv" : ""}" data-sel-schurf="${idx}">⛏️ Schurf ${s.schurf_nr} (${s.schichten.length} Sch.${fBadge})</button>`;
+        const badge = fCnt ? ` | 📸 ${fCnt}` : "";
+        const cls = idx === aktivesProjekt.aktiver_schurf_idx ? "st-btn st-btn-primary" : "st-btn";
+        return `<button type="button" class="${cls}" data-sel-schurf="${idx}">⛏️ Schurf ${s.schurf_nr} (${s.schichten.length} Sch.${badge})</button>`;
       })
       .join("");
 
@@ -1257,24 +1255,21 @@
     const sTag = `S${schurf.schurf_nr}`;
     const meineFotos = aktiveFotos.filter((f) => f.schurf === sTag);
     const grid = $("schurfFotoGrid");
-    if (!meineFotos.length) {
-      grid.innerHTML = "";
-      return;
-    }
+    if (!meineFotos.length) { grid.innerHTML = ""; return; }
     grid.innerHTML = meineFotos
       .map((f, i) => {
         const url = URL.createObjectURL(f.blob);
         fotoObjectUrls.push(url);
         const gpsBadge = f.lat && f.lon ? `📍 ${f.lat}, ${f.lon}` : "ohne GPS";
         return `
-        <div class="foto-card">
-          <img src="${url}" alt="${escapeHtml(f.beschreibung)}" />
-          <div class="foto-meta">
-            <strong>${i + 1}. ${escapeHtml(f.beschreibung)}</strong>
-            <span>${escapeHtml(gpsBadge)}</span>
-            <button type="button" class="btn btn-sm" data-del-foto="${f.id}">🗑️ Entfernen</button>
-          </div>
-        </div>`;
+          <div class="foto-card">
+            <img src="${url}" alt="${escapeHtml(f.beschreibung)}" />
+            <div class="foto-meta">
+              <strong>${i + 1}. ${escapeHtml(f.beschreibung)}</strong>
+              <span style="color:#64748b;">${escapeHtml(gpsBadge)}</span>
+              <button type="button" class="st-btn st-btn-sm" data-del-foto="${f.id}">🗑️ Löschen</button>
+            </div>
+          </div>`;
       })
       .join("");
 
@@ -1286,7 +1281,7 @@
         await speichereAktivesProjektLokal(true);
         renderSchurfTabs();
         renderSchurfFotos();
-        showToast("🗑️ Foto entfernt.");
+        showToast("🗑️ Foto gelöscht.");
       });
     });
   }
@@ -1308,115 +1303,70 @@
       const buchst = String.fromCharCode(97 + idx);
       const eff = ermittleEffektiveBis(schurf.schichten, idx);
       const vNum = parseZahlDe(sch.von);
-      let dickeTxt = "⚠️ Tiefe bis [m] eintragen";
+      let dickeTxt = "⚠️ Tiefe bis [m] eintragen (für Kubatur/Masse)";
       if (vNum !== null && eff.val !== null && eff.val > vNum) {
-        dickeTxt = `Mächtigkeit: ${fmtDezimalDe(eff.val - vNum, 2)} m${eff.auto ? ` (auto bis ${eff.str} m)` : ""}`;
+        dickeTxt = `Mächtigkeit: <strong>${fmtDezimalDe(eff.val - vNum, 2)} m</strong>${eff.auto ? ` (bis auto aus Schicht ${idx + 2}: ${eff.str} m)` : ""}`;
       }
-
       const gkOpts = PERZENTILKORN_OPTIONEN.map((g) => `<option value="${g}" ${Number(sch.gk95) === g ? "selected" : ""}>${g} mm</option>`).join("");
-      const abOpts = AB_OPTIONEN.map((a) => `<option value="${a}" ${String(sch.ab_nr) === a ? "selected" : ""}>AB ${a}</option>`).join("");
+      const abOpts = AB_OPTIONEN.map((a) => `<option value="${a}" ${String(sch.ab_nr) === a ? "selected" : ""}>${a}</option>`).join("");
       const farbeOpts = (cur) => FARBEN_OPTIONEN.map((f) => `<option value="${f}" ${cur === f ? "selected" : ""}>${f || "—"}</option>`).join("");
       const gerOpts = GERUCH_OPTIONEN.map((g) => `<option value="${g}" ${sch.geruch_wahl === g ? "selected" : ""}>${g}</option>`).join("");
       const minAOpts = MIN_ANTEIL_OPTIONEN.map((o) => `<option value="${o}" ${sch.min_anteil === o ? "selected" : ""}>${o}</option>`).join("");
       const orgAOpts = ORG_ANTEIL_OPTIONEN.map((o) => `<option value="${o}" ${sch.org_anteil === o ? "selected" : ""}>${o}</option>`).join("");
+      const minPills = MIN_MATERIAL_OPTIONEN.map((m) => `<button type="button" class="multi-pill ${(sch.min_material || []).includes(m) ? "aktiv" : ""}" data-s-idx="${idx}" data-pill-field="min_material" data-pill-val="${m}">${m}</button>`).join("");
+      const orgPills = ORG_MATERIAL_OPTIONEN.map((m) => `<button type="button" class="multi-pill ${(sch.org_material || []).includes(m) ? "aktiv" : ""}" data-s-idx="${idx}" data-pill-field="org_material" data-pill-val="${m}">${m}</button>`).join("");
 
-      const minPills = MIN_MATERIAL_OPTIONEN.map((m) => {
-        const akt = (sch.min_material || []).includes(m);
-        return `<button type="button" class="multi-pill ${akt ? "aktiv" : ""}" data-s-idx="${idx}" data-pill-field="min_material" data-pill-val="${m}">${m}</button>`;
-      }).join("");
-      const orgPills = ORG_MATERIAL_OPTIONEN.map((m) => {
-        const akt = (sch.org_material || []).includes(m);
-        return `<button type="button" class="multi-pill ${akt ? "aktiv" : ""}" data-s-idx="${idx}" data-pill-field="org_material" data-pill-val="${m}">${m}</button>`;
-      }).join("");
-
-      const bodenSel =
-        idx === 0
-          ? `<div>
-              <label class="field-label">Bodenart (Schicht 1):</label>
-              <select data-s-idx="${idx}" data-field="schicht1_boden">
-                <option value="Oberboden" ${sch.schicht1_boden === "Oberboden" ? "selected" : ""}>Oberboden (Regelfall A1)</option>
-                <option value="Bodenaushubmaterial" ${sch.schicht1_boden === "Bodenaushubmaterial" ? "selected" : ""}>Bodenaushubmaterial (Regelfall A2)</option>
-              </select>
-            </div>`
-          : `<div><label class="field-label">Bodenart:</label><input type="text" value="Bodenaushubmaterial" disabled /></div>`;
+      const bodenSel = idx === 0
+        ? `<div><label class="st-label">Bodenart (Schicht 1):</label><select data-s-idx="${idx}" data-field="schicht1_boden"><option value="Oberboden" ${sch.schicht1_boden === "Oberboden" ? "selected" : ""}>Oberboden (A1)</option><option value="Bodenaushubmaterial" ${sch.schicht1_boden === "Bodenaushubmaterial" ? "selected" : ""}>Bodenaushubmaterial (A2)</option></select></div>`
+        : `<div><label class="st-label">Bodenart:</label><input type="text" value="Bodenaushubmaterial" disabled /></div>`;
 
       return `
-      <div class="schicht-box">
-        <div class="schicht-header">
-          <span>🔹 Schurf ${sNr} – Schicht ${idx + 1} (${sNr}${buchst}) · <span style="font-weight:600; color:#475569;">${dickeTxt}</span></span>
-          ${schurf.schichten.length > 1 ? `<button type="button" class="btn btn-sm" data-del-schicht="${idx}">🗑️ Schicht</button>` : ""}
-        </div>
-
-        <div class="grid-5">
-          <div>
-            <label class="field-label">Tiefe von [m]:</label>
-            <input type="text" inputmode="decimal" value="${escapeHtml(sch.von)}" data-s-idx="${idx}" data-field="von" />
+        <div class="st-box">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+            <div style="font-weight:700; font-size:15px;">🔹 Schurf ${sNr} – Schicht ${idx + 1} (<code>${sNr}${buchst}</code>) — <span style="font-weight:500; color:#475569;">${dickeTxt}</span></div>
+            ${schurf.schichten.length > 1 ? `<button type="button" class="st-btn st-btn-sm" data-del-schicht="${idx}">🗑️ Schicht entfernen</button>` : ""}
           </div>
-          <div>
-            <label class="field-label">Tiefe bis [m]:</label>
-            <input type="text" inputmode="decimal" value="${escapeHtml(sch.bis)}" placeholder="${eff.auto ? "auto: " + eff.str : "z. B. 0,30"}" data-s-idx="${idx}" data-field="bis" />
+          <div class="grid-5">
+            <div><label class="st-label">Tiefe von [m]:</label><input type="text" inputmode="decimal" value="${escapeHtml(sch.von)}" data-s-idx="${idx}" data-field="von" /></div>
+            <div><label class="st-label">Tiefe bis [m]:</label><input type="text" inputmode="decimal" value="${escapeHtml(sch.bis)}" placeholder="${eff.auto ? "auto: " + eff.str : "z. B. 0,30"}" data-s-idx="${idx}" data-field="bis" /></div>
+            <div><label class="st-label">Größtkorn 95%-Perzentil [mm]:</label><select data-s-idx="${idx}" data-field="gk95">${gkOpts}</select></div>
+            <div><label class="st-label">Bez. qual. Stichprobe:</label><input type="text" value="${escapeHtml(sch.qsp_nr)}" data-s-idx="${idx}" data-field="qsp_nr" /></div>
+            <div><label class="st-label">Aushubbereich:</label><select data-s-idx="${idx}" data-field="ab_nr">${abOpts}</select></div>
           </div>
-          <div>
-            <label class="field-label">Größtkorn 95% [mm]:</label>
-            <select data-s-idx="${idx}" data-field="gk95">${gkOpts}</select>
+          <div class="grid-5" style="margin-top:10px;">
+            <div><label class="st-label">Farbe 1 (Hauptfarbe):</label><select data-s-idx="${idx}" data-field="farbe1">${farbeOpts(sch.farbe1)}</select></div>
+            <div><label class="st-label">Farbe 2 (optional):</label><select data-s-idx="${idx}" data-field="farbe2">${farbeOpts(sch.farbe2)}</select></div>
+            <div><label class="st-label">Farbe 3 (optional):</label><select data-s-idx="${idx}" data-field="farbe3">${farbeOpts(sch.farbe3)}</select></div>
+            <div><label class="st-label">Geruch:</label><select data-s-idx="${idx}" data-field="geruch_wahl">${gerOpts}</select></div>
+            ${bodenSel}
           </div>
-          <div>
-            <label class="field-label">Bez. qSP:</label>
-            <input type="text" value="${escapeHtml(sch.qsp_nr)}" data-s-idx="${idx}" data-field="qsp_nr" />
+          ${sch.geruch_wahl === "Individuelle Eingabe" ? `<div style="margin-top:10px;"><label class="st-label">Geruch (eigene Angabe):</label><input type="text" value="${escapeHtml(sch.geruch_freitext)}" data-s-idx="${idx}" data-field="geruch_freitext" placeholder="z. B. leicht modrig" /></div>` : ""}
+          <div class="grid-2" style="margin-top:10px;">
+            <div>
+              <label class="st-label">Mineralische Fremdstoffe (Anteil):</label>
+              <select data-s-idx="${idx}" data-field="min_anteil">${minAOpts}</select>
+              ${sch.min_anteil !== "keine" ? `<div class="multi-pills">${minPills}</div>` : ""}
+            </div>
+            <div>
+              <label class="st-label">Organische Fremdstoffe (Anteil):</label>
+              <select data-s-idx="${idx}" data-field="org_anteil">${orgAOpts}</select>
+              ${sch.org_anteil !== "keine" ? `<div class="multi-pills">${orgPills}</div>` : ""}
+            </div>
           </div>
-          <div>
-            <label class="field-label">Aushubbereich:</label>
-            <select data-s-idx="${idx}" data-field="ab_nr">${abOpts}</select>
-          </div>
-        </div>
-
-        <div class="grid-5" style="margin-top:8px;">
-          <div><label class="field-label">Farbe 1:</label><select data-s-idx="${idx}" data-field="farbe1">${farbeOpts(sch.farbe1)}</select></div>
-          <div><label class="field-label">Farbe 2:</label><select data-s-idx="${idx}" data-field="farbe2">${farbeOpts(sch.farbe2)}</select></div>
-          <div><label class="field-label">Farbe 3:</label><select data-s-idx="${idx}" data-field="farbe3">${farbeOpts(sch.farbe3)}</select></div>
-          <div><label class="field-label">Geruch:</label><select data-s-idx="${idx}" data-field="geruch_wahl">${gerOpts}</select></div>
-          ${bodenSel}
-        </div>
-
-        ${
-          sch.geruch_wahl === "Individuelle Eingabe"
-            ? `<div style="margin-top:8px;"><label class="field-label">Geruch (Freitext):</label><input type="text" value="${escapeHtml(sch.geruch_freitext)}" data-s-idx="${idx}" data-field="geruch_freitext" placeholder="z. B. leicht modrig" /></div>`
-            : ""
-        }
-
-        <div class="grid-2" style="margin-top:10px;">
-          <div>
-            <label class="field-label">Mineralische Fremdstoffe (Anteil):</label>
-            <select data-s-idx="${idx}" data-field="min_anteil">${minAOpts}</select>
-            ${sch.min_anteil !== "keine" ? `<div class="multi-pills">${minPills}</div>` : ""}
-          </div>
-          <div>
-            <label class="field-label">Organische Fremdstoffe (Anteil):</label>
-            <select data-s-idx="${idx}" data-field="org_anteil">${orgAOpts}</select>
-            ${sch.org_anteil !== "keine" ? `<div class="multi-pills">${orgPills}</div>` : ""}
-          </div>
-        </div>
-      </div>`;
+        </div>`;
     });
 
-    area.innerHTML =
-      blocks.join("") +
-      `<button type="button" id="btnAddSchicht" class="btn btn-navy btn-full">➕ Weitere Schicht in Schurf ${sNr} hinzufügen</button>`;
+    area.innerHTML = blocks.join("") + `<button type="button" id="btnAddSchicht" class="st-btn st-btn-full">➕ Weitere Schicht in Schurf ${sNr} hinzufügen</button>`;
 
     area.querySelectorAll("[data-field]").forEach((el) => {
-      const handler = () => {
+      el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
         const idx = parseInt(el.getAttribute("data-s-idx"), 10);
         const field = el.getAttribute("data-field");
-        const val = field === "gk95" ? parseInt(el.value, 10) : el.value;
-        schurf.schichten[idx][field] = val;
+        schurf.schichten[idx][field] = field === "gk95" ? parseInt(el.value, 10) : el.value;
         scheduleLocalSave();
-        if (["geruch_wahl", "min_anteil", "org_anteil", "ab_nr", "schicht1_boden"].includes(field)) {
-          renderActiveSchurf();
-        } else {
-          renderPlausiWarnings();
-        }
-      };
-      el.addEventListener(el.tagName === "SELECT" ? "change" : "input", handler);
+        if (["geruch_wahl", "min_anteil", "org_anteil", "ab_nr", "schicht1_boden"].includes(field)) renderActiveSchurf();
+        else renderPlausiWarnings();
+      });
     });
 
     area.querySelectorAll("[data-pill-field]").forEach((btn) => {
@@ -1426,8 +1376,7 @@
         const val = btn.getAttribute("data-pill-val");
         const arr = schurf.schichten[idx][field] || [];
         const pos = arr.indexOf(val);
-        if (pos >= 0) arr.splice(pos, 1);
-        else arr.push(val);
+        if (pos >= 0) arr.splice(pos, 1); else arr.push(val);
         schurf.schichten[idx][field] = arr;
         btn.classList.toggle("aktiv", pos < 0);
         scheduleLocalSave();
@@ -1436,8 +1385,7 @@
 
     area.querySelectorAll("[data-del-schicht]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const idx = parseInt(btn.getAttribute("data-del-schicht"), 10);
-        schurf.schichten.splice(idx, 1);
+        schurf.schichten.splice(parseInt(btn.getAttribute("data-del-schicht"), 10), 1);
         scheduleLocalSave();
         renderActiveSchurf();
       });
@@ -1454,145 +1402,137 @@
     renderSchurfFotos();
   }
 
-  async function oeffneProjekt(projektId) {
+  function syncBauvorhabenGate() {
+    if (!aktivesProjekt) return;
+    const hatBv = Boolean(String(aktivesProjekt.bauvorhaben_voll || "").trim());
+    $("bvGateWarning").classList.toggle("hidden", hatBv);
+    $("s2126UnlockedArea").classList.toggle("hidden", !hatBv);
+    if (hatBv) renderActiveSchurf();
+  }
+
+  function fuelleS2126Felder() {
+    if (!aktivesProjekt) return;
+    $("inpBauvorhaben").value = aktivesProjekt.bauvorhaben_voll || "";
+    $("inpFlaeche").value = aktivesProjekt.gesamtflaeche_m2 || 0;
+    $("inpMasse").value = aktivesProjekt.gesamtmasse_vorgabe_t || 0;
+    $("inpDichte").value = aktivesProjekt.standard_dichte_tm3 || 1.8;
+    $("inpAuffaelligkeiten").value = aktivesProjekt.auffaelligkeiten_text || "---";
+    $("inpAbweichungen").value = aktivesProjekt.abweichungen_plan_text || "---";
+    $("inpBerichtNr").value = aktivesProjekt.bericht_nr || "";
+    $("inpAuftragsNr").value = aktivesProjekt.auftragsnummer || "";
+    $("inpPnDatum").value = aktivesProjekt.pn_datum || heuteIso();
+    $("selProbenehmer").value = aktivesProjekt.probenehmer || PROBENEHMER_LISTE[0];
+    $("inpAuftraggeber").value = aktivesProjekt.auftraggeber_firma || "";
+    $("inpBauherr").value = aktivesProjekt.bauherr_name || "";
+    $("inpAnfallsort").value = aktivesProjekt.anfallsort_plz_ort || "";
+    syncBauvorhabenGate();
+  }
+
+  function renderView() {
+    stopKamera();
+    const istStart = !aktiverSachbereich;
+    $("viewStart").classList.toggle("hidden", !istStart);
+    $("viewWorkspace").classList.toggle("hidden", istStart);
+
+    if (istStart) {
+      renderStartResumeCard();
+    } else {
+      $("subViewVerfahren").classList.add("hidden");
+      $("subViewS2126").classList.add("hidden");
+      $("subViewOther").classList.add("hidden");
+
+      if (aktiverSachbereich === "UMWELTANALYTIK") {
+        if (!aktivesVerfahren) {
+          $("subViewVerfahren").classList.remove("hidden");
+          renderVerfahrenGrid();
+        } else if (aktivesVerfahren === "s2126_vor_aushub") {
+          if (!aktivesProjekt) { aktivesProjekt = erzeugeLeeresProjekt(""); aktiveFotos = []; }
+          $("subViewS2126").classList.remove("hidden");
+          fuelleS2126Felder();
+        } else {
+          const vObj = UMWELT_VERFAHREN.find((x) => x.id === aktivesVerfahren);
+          $("otherInfoText").innerHTML = `🚧 Das Modul <strong>${escapeHtml(vObj ? vObj.titel : aktivesVerfahren)}</strong> ist vorbereitet. Nutze im Offline-Außendienst aktuell <strong>⛏️ Vor Aushub (In-situ)</strong>.`;
+          $("subViewOther").classList.remove("hidden");
+        }
+      } else {
+        $("otherInfoText").innerHTML = `🚧 Im Offline-Außendienst ist aktuell <strong>🌱 UMWELTANALYTIK → Vor Aushub (In-situ)</strong> vollständig offline-fähig. Für <strong>${escapeHtml(aktiverSachbereich)}</strong> nutze bitte im Büro/WLAN die Haupt-App.`;
+        $("subViewOther").classList.remove("hidden");
+      }
+    }
+    updateHeaderStatus();
+    renderSidebarProjects();
+  }
+
+  async function oeffneProjektNachId(projektId) {
     const p = projekteCache.find((x) => x.id === projektId);
     if (!p) return;
     aktivesProjekt = p;
     aktiveFotos = await idbGetFotosForProject(p.id);
+    aktiverSachbereich = "UMWELTANALYTIK";
+    aktivesVerfahren = "s2126_vor_aushub";
     localStorage.setItem(LS_OPEN_ID_KEY, p.id);
-
-    $("viewHome").classList.add("hidden");
-    $("viewSettings").classList.add("hidden");
-    $("viewProject").classList.remove("hidden");
-
-    $("editBauvorhaben").value = p.bauvorhaben_voll || "";
-    $("inpBerichtNr").value = p.bericht_nr || "";
-    $("inpPnDatum").value = p.pn_datum || heuteIso();
-    $("selProbenehmer").value = p.probenehmer || PROBENEHMER_LISTE[0];
-    $("inpFlaeche").value = p.gesamtflaeche_m2 || 0;
-    $("inpMasse").value = p.gesamtmasse_vorgabe_t || 0;
-    $("inpDichte").value = p.standard_dichte_tm3 || 1.8;
-    $("inpAuffaelligkeiten").value = p.auffaelligkeiten_text || "---";
-    $("inpAbweichungen").value = p.abweichungen_plan_text || "---";
-
-    updateProjectSaveStatusUI();
-    renderActiveSchurf();
-  }
-
-  function zeigeStartseite() {
-    stopKamera();
-    aktivesProjekt = null;
-    aktiveFotos = [];
-    localStorage.removeItem(LS_OPEN_ID_KEY);
-    $("viewProject").classList.add("hidden");
-    $("viewSettings").classList.add("hidden");
-    $("viewHome").classList.remove("hidden");
-    renderBanner();
-    renderProjectList();
+    renderView();
   }
 
   function bindePinchZoom() {
     const vid = $("camVideo");
-    let startDist = 0;
-    let startZ = 1.0;
+    let startDist = 0, startZ = 1.0;
     const dist2 = (t1, t2) => Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
-
     vid.addEventListener("touchstart", (e) => {
-      if (e.touches && e.touches.length === 2) {
-        startDist = dist2(e.touches[0], e.touches[1]);
-        startZ = camZoom.level;
-        camZoom.pinching = true;
-      }
+      if (e.touches && e.touches.length === 2) { startDist = dist2(e.touches[0], e.touches[1]); startZ = camZoom.level; camZoom.pinching = true; }
     }, { passive: true });
-
     vid.addEventListener("touchmove", (e) => {
-      if (e.touches && e.touches.length === 2 && startDist > 10) {
-        e.preventDefault();
-        const f = dist2(e.touches[0], e.touches[1]) / startDist;
-        setCamZoom(startZ * f, true);
-      }
+      if (e.touches && e.touches.length === 2 && startDist > 10) { e.preventDefault(); setCamZoom(startZ * (dist2(e.touches[0], e.touches[1]) / startDist), true); }
     }, { passive: false });
-
-    vid.addEventListener("touchend", () => {
-      if (camZoom.pinching) {
-        camZoom.pinching = false;
-        updateZoomUI();
-      }
-    }, { passive: true });
+    vid.addEventListener("touchend", () => { if (camZoom.pinching) { camZoom.pinching = false; updateZoomUI(); } }, { passive: true });
   }
 
-  // --- Initialisierung & Events ---
   async function init() {
-    // Service Worker registrieren (macht die App 100% offline-fähig!)
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
-    }
-
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
     $("selProbenehmer").innerHTML = PROBENEHMER_LISTE.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
 
     db = await openDB();
     projekteCache = await idbGetAll("projekte");
-    updateNetworkPill();
-    renderBanner();
-    renderProjectList();
 
-    // Neues Projekt (Pflichtfeld Bauvorhaben!)
-    const starteNeues = async () => {
-      const bv = $("newBauvorhaben").value.trim();
-      if (!bv) {
-        showToast("🔒 Bitte zuerst das Bauvorhaben eintragen!", 3200);
-        $("newBauvorhaben").focus();
+    // Sidebar Events
+    $("btnOpenSidebar").addEventListener("click", openSidebar);
+    $("btnCloseSidebar").addEventListener("click", closeSidebar);
+    $("sidebarBackdrop").addEventListener("click", closeSidebar);
+    $("sbSearch").addEventListener("input", renderSidebarProjects);
+
+    $("btnSbSave").addEventListener("click", async () => {
+      if (!aktivesProjekt || !String(aktivesProjekt.bauvorhaben_voll || "").trim()) {
+        showToast("🔒 Bitte zuerst ein Bauvorhaben eintragen.", 3000);
         return;
       }
-      const neu = erzeugeNeuesProjekt(bv);
-      await idbPut("projekte", neu);
-      projekteCache.unshift(neu);
-      $("newBauvorhaben").value = "";
-      updateNetworkPill();
-      await oeffneProjekt(neu.id);
-      showToast("✅ Projekt angelegt & lokal am Tablet gesichert!");
-    };
-    $("btnCreateProject").addEventListener("click", starteNeues);
-    $("newBauvorhaben").addEventListener("keydown", (e) => { if (e.key === "Enter") starteNeues(); });
-
-    // Navigation & Sync-Buttons
-    $("btnBackHome").addEventListener("click", async () => {
-      await speichereAktivesProjektLokal(false);
-      zeigeStartseite();
-    });
-    $("btnTopSyncAll").addEventListener("click", () => syncAlleOffenenProjekte({ silent: false }));
-    $("btnSyncAllHome").addEventListener("click", () => syncAlleOffenenProjekte({ silent: false }));
-    $("btnSyncCurrent").addEventListener("click", async () => {
       await speichereAktivesProjektLokal(true);
-      await syncProjektNachGitHub(aktivesProjekt, { silent: false });
+      showToast("💾 Projekt lokal gespeichert!");
+      if (navigator.onLine && loadSyncCfg().token) await syncProjektNachGitHub(aktivesProjekt, { silent: false });
     });
 
-    // Einstellungen
-    $("btnOpenSettings").addEventListener("click", () => {
-      stopKamera();
-      const cfg = loadSyncCfg();
-      $("cfgToken").value = cfg.token;
-      $("cfgRepo").value = cfg.repo;
-      $("cfgBranch").value = cfg.branch;
-      $("cfgStatusMsg").innerHTML = "";
-      $("viewHome").classList.add("hidden");
-      $("viewProject").classList.add("hidden");
-      $("viewSettings").classList.remove("hidden");
+    $("btnSbNew").addEventListener("click", () => {
+      aktivesProjekt = null;
+      aktiveFotos = [];
+      aktiverSachbereich = null;
+      aktivesVerfahren = null;
+      localStorage.removeItem(LS_OPEN_ID_KEY);
+      closeSidebar();
+      renderView();
     });
-    $("btnCloseSettings").addEventListener("click", () => {
-      $("viewSettings").classList.add("hidden");
-      if (aktivesProjekt) $("viewProject").classList.remove("hidden");
-      else $("viewHome").classList.remove("hidden");
-    });
+
+    $("btnSbSyncAll").addEventListener("click", () => syncAlleOffenenProjekte({ silent: false }));
+    $("btnHeaderSync").addEventListener("click", () => syncAlleOffenenProjekte({ silent: false }));
+
     $("btnSaveCfg").addEventListener("click", () => {
       saveSyncCfg({
         token: $("cfgToken").value.trim(),
         repo: $("cfgRepo").value.trim() || "konstantinkotrasch-sys/pruefbau-app",
         branch: $("cfgBranch").value.trim() || "projekte-daten",
       });
-      $("cfgStatusMsg").innerHTML = `<div class="alert alert-ok">✅ Einstellungen lokal am Tablet gespeichert!</div>`;
-      renderBanner();
+      $("cfgStatusMsg").innerHTML = `<div class="st-alert st-alert-ok">✅ Token lokal am Tablet gespeichert!</div>`;
+      updateHeaderStatus();
     });
+
     $("btnTestCfg").addEventListener("click", async () => {
       const cfg = {
         token: $("cfgToken").value.trim(),
@@ -1600,38 +1540,110 @@
         branch: $("cfgBranch").value.trim() || "projekte-daten",
       };
       saveSyncCfg(cfg);
-      $("cfgStatusMsg").innerHTML = `<div class="alert alert-warn">⏳ Prüfe Verbindung zu GitHub...</div>`;
+      $("cfgStatusMsg").innerHTML = `<div class="st-alert st-alert-info">⏳ Prüfe Verbindung...</div>`;
       try {
         const repoInfo = await ghReq(cfg, "GET", "");
         await stelleBranchSicher(cfg);
-        $("cfgStatusMsg").innerHTML = `<div class="alert alert-ok">✅ Verbunden mit <strong>${escapeHtml(repoInfo.full_name)}</strong> (Branch: <code>${escapeHtml(cfg.branch)}</code>).</div>`;
-        renderBanner();
+        $("cfgStatusMsg").innerHTML = `<div class="st-alert st-alert-ok">✅ Verbunden mit <strong>${escapeHtml(repoInfo.full_name)}</strong> (Branch: <code>${escapeHtml(cfg.branch)}</code>).</div>`;
+        updateHeaderStatus();
       } catch (e) {
-        $("cfgStatusMsg").innerHTML = `<div class="alert alert-err">❌ ${escapeHtml(e.message)}</div>`;
+        $("cfgStatusMsg").innerHTML = `<div class="st-alert st-alert-err">❌ ${escapeHtml(e.message)}</div>`;
       }
     });
 
-    // Basisdaten-Inputs
-    const bindBasis = (id, key, isNum = false) => {
+    // Startseite: 5 Sachbereich-Buttons
+    $("sachbereichGrid").querySelectorAll("[data-sb]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        aktiverSachbereich = btn.getAttribute("data-sb");
+        aktivesVerfahren = null;
+        aktivesProjekt = null;
+        aktiveFotos = [];
+        localStorage.removeItem(LS_OPEN_ID_KEY);
+        renderView();
+      });
+    });
+
+    // Workspace Top-Bar
+    $("btnBackToStart").addEventListener("click", async () => {
+      if (aktivesProjekt && aktivesProjekt.bauvorhaben_voll) await speichereAktivesProjektLokal(false);
+      aktiverSachbereich = null;
+      aktivesVerfahren = null;
+      localStorage.removeItem(LS_OPEN_ID_KEY);
+      renderView();
+    });
+
+    $("btnSwitchVerfahren").addEventListener("click", async () => {
+      if (aktivesProjekt && aktivesProjekt.bauvorhaben_voll) await speichereAktivesProjektLokal(false);
+      aktivesVerfahren = null;
+      renderView();
+    });
+
+    const handleExplicitSaveAndSync = async () => {
+      if (!aktivesProjekt || !String(aktivesProjekt.bauvorhaben_voll || "").trim()) {
+        showToast("🔒 Bitte zuerst das Bauvorhaben eintragen!", 3000);
+        return;
+      }
+      await speichereAktivesProjektLokal(true);
+      if (navigator.onLine && loadSyncCfg().token) {
+        await syncProjektNachGitHub(aktivesProjekt, { silent: false });
+      } else {
+        showToast("💾 Lokal am Tablet gespeichert (wird im WLAN automatisch hochgeladen)!");
+      }
+    };
+    $("btnQuickSave").addEventListener("click", handleExplicitSaveAndSync);
+    $("btnBottomSave").addEventListener("click", async () => {
+      await speichereAktivesProjektLokal(true);
+      showToast("💾 Projekt lokal am Tablet gespeichert!");
+    });
+    $("btnBottomSync").addEventListener("click", handleExplicitSaveAndSync);
+
+    // Pflichtfeld Bauvorhaben + Weiter-Button
+    const bestaetigeBauvorhaben = async () => {
+      if (!aktivesProjekt) return;
+      aktivesProjekt.bauvorhaben_voll = $("inpBauvorhaben").value.trim();
+      if (!aktivesProjekt.bauvorhaben_voll) {
+        showToast("🔒 Bitte zuerst das Bauvorhaben eintragen!", 3000);
+        $("inpBauvorhaben").focus();
+        syncBauvorhabenGate();
+        return;
+      }
+      await speichereAktivesProjektLokal(true);
+      syncBauvorhabenGate();
+    };
+    $("btnBvWeiter").addEventListener("click", bestaetigeBauvorhaben);
+    $("inpBauvorhaben").addEventListener("keydown", (e) => { if (e.key === "Enter") bestaetigeBauvorhaben(); });
+    $("inpBauvorhaben").addEventListener("input", () => {
+      if (!aktivesProjekt) return;
+      aktivesProjekt.bauvorhaben_voll = $("inpBauvorhaben").value;
+      if (aktivesProjekt.bauvorhaben_voll.trim()) {
+        scheduleLocalSave();
+        if ($("s2126UnlockedArea").classList.contains("hidden")) syncBauvorhabenGate();
+      }
+    });
+
+    // Weitere Felder binden
+    const bindField = (id, key, isNum = false) => {
       const el = $(id);
-      const fn = () => {
+      el.addEventListener(el.tagName === "SELECT" || el.type === "date" ? "change" : "input", () => {
         if (!aktivesProjekt) return;
         aktivesProjekt[key] = isNum ? (parseFloat(el.value) || 0) : el.value;
         scheduleLocalSave();
-      };
-      el.addEventListener(el.tagName === "SELECT" || el.type === "date" ? "change" : "input", fn);
+      });
     };
-    bindBasis("editBauvorhaben", "bauvorhaben_voll");
-    bindBasis("inpBerichtNr", "bericht_nr");
-    bindBasis("inpPnDatum", "pn_datum");
-    bindBasis("selProbenehmer", "probenehmer");
-    bindBasis("inpFlaeche", "gesamtflaeche_m2", true);
-    bindBasis("inpMasse", "gesamtmasse_vorgabe_t", true);
-    bindBasis("inpDichte", "standard_dichte_tm3", true);
-    bindBasis("inpAuffaelligkeiten", "auffaelligkeiten_text");
-    bindBasis("inpAbweichungen", "abweichungen_plan_text");
+    bindField("inpFlaeche", "gesamtflaeche_m2", true);
+    bindField("inpMasse", "gesamtmasse_vorgabe_t", true);
+    bindField("inpDichte", "standard_dichte_tm3", true);
+    bindField("inpAuffaelligkeiten", "auffaelligkeiten_text");
+    bindField("inpAbweichungen", "abweichungen_plan_text");
+    bindField("inpBerichtNr", "bericht_nr");
+    bindField("inpAuftragsNr", "auftragsnummer");
+    bindField("inpPnDatum", "pn_datum");
+    bindField("selProbenehmer", "probenehmer");
+    bindField("inpAuftraggeber", "auftraggeber_firma");
+    bindField("inpBauherr", "bauherr_name");
+    bindField("inpAnfallsort", "anfallsort_plz_ort");
 
-    // Schürfe hinzufügen / entfernen
+    // Schürfe
     $("btnAddSchurf").addEventListener("click", () => {
       if (!aktivesProjekt) return;
       const maxNr = Math.max(0, ...aktivesProjekt.schuerfe_struktur.map((s) => s.schurf_nr));
@@ -1646,110 +1658,83 @@
       scheduleLocalSave();
       renderActiveSchurf();
     });
-
     $("btnDelSchurf").addEventListener("click", () => {
       if (!aktivesProjekt || aktivesProjekt.schuerfe_struktur.length <= 1) return;
       aktivesProjekt.schuerfe_struktur.splice(aktivesProjekt.aktiver_schurf_idx, 1);
-      if (aktivesProjekt.aktiver_schurf_idx >= aktivesProjekt.schuerfe_struktur.length) {
-        aktivesProjekt.aktiver_schurf_idx = aktivesProjekt.schuerfe_struktur.length - 1;
-      }
+      if (aktivesProjekt.aktiver_schurf_idx >= aktivesProjekt.schuerfe_struktur.length) aktivesProjekt.aktiver_schurf_idx = aktivesProjekt.schuerfe_struktur.length - 1;
       scheduleLocalSave();
       renderActiveSchurf();
     });
 
-    // GPS (funktioniert über Tablet-GPS-Chip auch komplett ohne Internet!)
+    // GPS
     $("btnGetGps").addEventListener("click", () => {
-      if (!navigator.geolocation) {
-        showToast("⚠️ Kein GPS-Sensor verfügbar.", 3000);
-        return;
-      }
+      if (!navigator.geolocation) { showToast("⚠️ Kein GPS-Sensor verfügbar.", 3000); return; }
       showToast("🛰️ Suche GPS-Satelliten...");
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          const lat = pos.coords.latitude.toFixed(6);
-          const lon = pos.coords.longitude.toFixed(6);
+          const lat = pos.coords.latitude.toFixed(6), lon = pos.coords.longitude.toFixed(6);
           const acc = Math.round(pos.coords.accuracy || 0);
           const schurf = aktivesProjekt.schuerfe_struktur[aktivesProjekt.aktiver_schurf_idx];
-          schurf.lat = lat;
-          schurf.lon = lon;
-          schurf.gps_text = `${lat}, ${lon}`;
+          schurf.lat = lat; schurf.lon = lon; schurf.gps_text = `${lat}, ${lon}`;
           $("inpSchurfGps").value = schurf.gps_text;
           scheduleLocalSave();
           showToast(`✅ GPS gespeichert: ${lat}, ${lon} (±${acc} m)`);
         },
-        () => showToast("⚠️ Standort bitte in den Browser-Einstellungen erlauben.", 3500),
+        () => showToast("⚠️ Standort bitte im Browser erlauben.", 3500),
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
       );
     });
-
     $("inpSchurfGps").addEventListener("input", () => {
       if (!aktivesProjekt) return;
       const schurf = aktivesProjekt.schuerfe_struktur[aktivesProjekt.aktiver_schurf_idx];
       schurf.gps_text = $("inpSchurfGps").value;
       const parsed = parseGpsText(schurf.gps_text);
-      if (parsed) {
-        schurf.lat = parsed.lat.toFixed(6);
-        schurf.lon = parsed.lon.toFixed(6);
-      }
+      if (parsed) { schurf.lat = parsed.lat.toFixed(6); schurf.lon = parsed.lon.toFixed(6); }
       scheduleLocalSave();
     });
 
-    // Kamera, Native-Kamera, Galerie & Drag-and-Drop (ALLE sofort ohne Bestätigung!)
-    $("btnToggleCam").addEventListener("click", () => {
-      if (camStream) stopKamera();
-      else startKamera();
-    });
+    // Kamera, Galerie & Drag & Drop (alle sofort ohne Bestätigungs-Button)
+    $("btnToggleCam").addEventListener("click", () => { if (camStream) stopKamera(); else startKamera(); });
     $("btnCloseCam").addEventListener("click", stopKamera);
     $("btnSnapPhoto").addEventListener("click", fotoAusLiveKameraAufnehmen);
-
     $("btnNativeCam").addEventListener("click", () => $("inpNativeCamFile").click());
     $("btnPickGallery").addEventListener("click", () => $("inpGalleryFiles").click());
-    $("inpNativeCamFile").addEventListener("change", async (e) => {
-      await verarbeiteAusgewaehlteDateien(e.target.files);
-      e.target.value = "";
-    });
-    $("inpGalleryFiles").addEventListener("change", async (e) => {
-      await verarbeiteAusgewaehlteDateien(e.target.files);
-      e.target.value = "";
-    });
+    $("inpNativeCamFile").addEventListener("change", async (e) => { await verarbeiteAusgewaehlteDateien(e.target.files); e.target.value = ""; });
+    $("inpGalleryFiles").addEventListener("change", async (e) => { await verarbeiteAusgewaehlteDateien(e.target.files); e.target.value = ""; });
 
     const dz = $("dropzoneFotos");
     dz.addEventListener("click", () => $("inpGalleryFiles").click());
     dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
     dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
-    dz.addEventListener("drop", async (e) => {
-      e.preventDefault();
-      dz.classList.remove("dragover");
-      await verarbeiteAusgewaehlteDateien(e.dataTransfer.files);
-    });
+    dz.addEventListener("drop", async (e) => { e.preventDefault(); dz.classList.remove("dragover"); await verarbeiteAusgewaehlteDateien(e.dataTransfer.files); });
 
-    // Zoom-Steuerung
-    document.querySelectorAll(".zoom-preset").forEach((btn) => {
-      btn.addEventListener("click", () => setCamZoom(parseFloat(btn.getAttribute("data-zoom")), false));
-    });
+    // Zoom
+    document.querySelectorAll(".zoom-preset").forEach((btn) => btn.addEventListener("click", () => setCamZoom(parseFloat(btn.getAttribute("data-zoom")), false)));
     $("btnZoomMinus").addEventListener("click", () => setCamZoom(camZoom.level - 0.25, false));
     $("btnZoomPlus").addEventListener("click", () => setCamZoom(camZoom.level + 0.25, false));
     $("zoomSlider").addEventListener("input", () => setCamZoom(parseFloat($("zoomSlider").value), true));
     $("zoomSlider").addEventListener("change", () => setCamZoom(parseFloat($("zoomSlider").value), false));
     bindePinchZoom();
 
-    // Automatischer Auto-Upload sobald Tablet wieder im Firmen-WLAN ist!
+    // Auto-Sync bei Rückkehr ins Firmen-WLAN
     window.addEventListener("online", () => {
-      updateNetworkPill();
+      updateHeaderStatus();
       if (loadSyncCfg().token && projekteCache.some((p) => p.dirty)) {
         showToast("📶 WLAN erkannt – lade Offline-Projekte automatisch hoch...", 3500);
         syncAlleOffenenProjekte({ silent: false });
       }
     });
     window.addEventListener("offline", () => {
-      updateNetworkPill();
-      showToast("📴 Offline – alle Eingaben & Fotos werden weiter lokal am Tablet gesichert.", 3200);
+      updateHeaderStatus();
+      showToast("📴 Offline – alle Eingaben & Fotos werden sicher am Tablet gespeichert.", 3200);
     });
 
-    // Automatisch letztes offenes Projekt wiederherstellen (nach Standby / Galerie-Wechsel)
+    // Auto-Resume nach Tablet-Standby / Galerie-Wechsel
     const lastOpenId = localStorage.getItem(LS_OPEN_ID_KEY);
     if (lastOpenId && projekteCache.some((p) => p.id === lastOpenId)) {
-      await oeffneProjekt(lastOpenId);
+      await oeffneProjektNachId(lastOpenId);
+    } else {
+      renderView();
     }
   }
 

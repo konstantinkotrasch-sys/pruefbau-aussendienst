@@ -1,10 +1,11 @@
-const CACHE_NAME = "pruefbau-aussendienst-v1";
+const CACHE_NAME = "pruefbau-aussendienst-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./manifest.webmanifest",
+  "./logo.jpg",
   "./icon-192.png",
   "./icon-512.png"
 ];
@@ -27,10 +28,8 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  // GitHub API Calls niemals cachen
   if (url.hostname === "api.github.com") return;
 
-  // Cache-First für die App-Shell (100% offline-fähig), im Hintergrund aktualisieren wenn online
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(req).then((cached) => {
