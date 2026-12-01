@@ -989,8 +989,10 @@
       camStream = null;
       camTrack = null;
     }
-    $("camVideo").srcObject = null;
-    $("liveCamPanel").classList.add("hidden");
+    const vid = $("camVideo");
+    if (vid) vid.srcObject = null;
+    const pnl = $("liveCamPanel");
+    if (pnl) pnl.classList.add("hidden");
   }
 
   async function startKamera() {
@@ -1918,6 +1920,7 @@
 
   function bindePinchZoom() {
     const vid = $("camVideo");
+    if (!vid) return;
     let startDist = 0, startZ = 1.0;
     const dist2 = (t1, t2) => Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
     vid.addEventListener("touchstart", (e) => {
@@ -2158,10 +2161,10 @@
       scheduleLocalSave();
     });
 
-    // Kamera, Galerie & Drag & Drop (alle sofort ohne Bestätigungs-Button)
-    $("btnToggleCam").addEventListener("click", () => { if (camStream) stopKamera(); else startKamera(); });
-    $("btnCloseCam").addEventListener("click", stopKamera);
-    $("btnSnapPhoto").addEventListener("click", fotoAusLiveKameraAufnehmen);
+    // Tablet-Kamera-App, Galerie & Drag & Drop (alle sofort ohne Bestätigungs-Button)
+    if ($("btnToggleCam")) $("btnToggleCam").addEventListener("click", () => { if (camStream) stopKamera(); else startKamera(); });
+    if ($("btnCloseCam")) $("btnCloseCam").addEventListener("click", stopKamera);
+    if ($("btnSnapPhoto")) $("btnSnapPhoto").addEventListener("click", fotoAusLiveKameraAufnehmen);
     $("btnNativeCam").addEventListener("click", () => $("inpNativeCamFile").click());
     $("btnPickGallery").addEventListener("click", () => $("inpGalleryFiles").click());
     $("inpNativeCamFile").addEventListener("change", async (e) => { await verarbeiteAusgewaehlteDateien(e.target.files); e.target.value = ""; });
@@ -2173,12 +2176,14 @@
     dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
     dz.addEventListener("drop", async (e) => { e.preventDefault(); dz.classList.remove("dragover"); await verarbeiteAusgewaehlteDateien(e.dataTransfer.files); });
 
-    // Zoom
+    // Zoom (nur falls Live-Kamera vorhanden)
     document.querySelectorAll(".zoom-preset").forEach((btn) => btn.addEventListener("click", () => setCamZoom(parseFloat(btn.getAttribute("data-zoom")), false)));
-    $("btnZoomMinus").addEventListener("click", () => setCamZoom(camZoom.level - 0.25, false));
-    $("btnZoomPlus").addEventListener("click", () => setCamZoom(camZoom.level + 0.25, false));
-    $("zoomSlider").addEventListener("input", () => setCamZoom(parseFloat($("zoomSlider").value), true));
-    $("zoomSlider").addEventListener("change", () => setCamZoom(parseFloat($("zoomSlider").value), false));
+    if ($("btnZoomMinus")) $("btnZoomMinus").addEventListener("click", () => setCamZoom(camZoom.level - 0.25, false));
+    if ($("btnZoomPlus")) $("btnZoomPlus").addEventListener("click", () => setCamZoom(camZoom.level + 0.25, false));
+    if ($("zoomSlider")) {
+      $("zoomSlider").addEventListener("input", () => setCamZoom(parseFloat($("zoomSlider").value), true));
+      $("zoomSlider").addEventListener("change", () => setCamZoom(parseFloat($("zoomSlider").value), false));
+    }
     bindePinchZoom();
 
     // Auto-Sync bei Rückkehr ins Firmen-WLAN

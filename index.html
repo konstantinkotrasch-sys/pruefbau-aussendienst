@@ -204,8 +204,7 @@
             </div>
 
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-              <button type="button" id="btnToggleCam" class="st-btn st-btn-primary">📸 Direkt Foto aufnehmen (Rückkamera + Zoom)</button>
-              <button type="button" id="btnNativeCam" class="st-btn">📷 Tablet-Kamera-App nutzen</button>
+              <button type="button" id="btnNativeCam" class="st-btn st-btn-primary">📷 Tablet-Kamera-App nutzen</button>
               <button type="button" id="btnPickGallery" class="st-btn">📁 Foto(s) aus Galerie wählen</button>
             </div>
 
@@ -214,38 +213,6 @@
 
             <div id="dropzoneFotos" class="dropzone">
               📥 Oder Foto(s) per Drag &amp; Drop hier hineinziehen – werden sofort automatisch übernommen
-            </div>
-
-            <div id="liveCamPanel" class="hidden" style="margin-top:12px;">
-              <div class="cam-wrap">
-                <video id="camVideo" autoplay playsinline muted></video>
-              </div>
-              <div class="zoom-bar">
-                <div class="zoom-row">
-                  <strong style="font-size:13px; margin-right:auto;">
-                    🔍 Zoom: <span id="zoomValLabel">1,0×</span>
-                    <span id="zoomModeBadge" style="font-size:11px; background:#e2e8f0; padding:2px 7px; border-radius:999px; margin-left:4px;">Digital</span>
-                  </strong>
-                  <button type="button" class="zoom-preset" data-zoom="0.6">0,6×</button>
-                  <button type="button" class="zoom-preset aktiv" data-zoom="1">1×</button>
-                  <button type="button" class="zoom-preset" data-zoom="1.5">1,5×</button>
-                  <button type="button" class="zoom-preset" data-zoom="2">2×</button>
-                  <button type="button" class="zoom-preset" data-zoom="3">3×</button>
-                  <button type="button" class="zoom-preset" data-zoom="4">4×</button>
-                </div>
-                <div class="zoom-row">
-                  <button type="button" id="btnZoomMinus" class="st-btn st-btn-sm" style="min-width:42px;">−</button>
-                  <input type="range" id="zoomSlider" class="zoom-slider" min="1" max="4" step="0.1" value="1" />
-                  <button type="button" id="btnZoomPlus" class="st-btn st-btn-sm" style="min-width:42px;">+</button>
-                </div>
-                <div style="font-size:11px; color:#64748b; text-align:right;">Tipp: Auch 2-Finger-Zoom direkt im Kamerabild möglich</div>
-              </div>
-              <div style="display:flex; gap:8px; margin-top:10px;">
-                <button type="button" id="btnSnapPhoto" class="st-btn st-btn-primary" style="flex:2;">
-                  📸 Foto jetzt aufnehmen (speichert sofort!)
-                </button>
-                <button type="button" id="btnCloseCam" class="st-btn" style="flex:1;">✖️ Kamera schließen</button>
-              </div>
             </div>
 
             <div id="schurfFotoGrid" class="foto-grid"></div>

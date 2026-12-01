@@ -1,4 +1,4 @@
-const CACHE_NAME = "pruefbau-aussendienst-v6";
+const CACHE_NAME = "pruefbau-aussendienst-v7";
 const APP_SHELL = [
   "./",
   "./index.html",
