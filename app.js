@@ -358,7 +358,14 @@
     "nicht verunreinigtes technisches Schüttmaterial",
     "verunreinigtes Aushubmaterial / sonstiger Abfall",
   ];
-  const GK95_S2127 = [16, 32, 63, 100, 150, 200, 250, 300];
+  const GK95_S2127 = [2, 8, 16, 32, 63, 90, 125, 150, 200, 300];
+  function bodenartAusGk95Js(gk95) {
+    const gk = parseInt(gk95, 10) || 63;
+    if (PERZENTILKORN_MAP[gk]) return PERZENTILKORN_MAP[gk][0];
+    if (gk <= 2) return "Ton-Schluff-Sand-Gemisch";
+    if (gk <= 63) return "Ton-Schluff-Sand-Kies-Gemisch";
+    return "Schluff-Sand-Kies-Stein-Gemisch";
+  }
   const MATERIAL_BASIS_S2127 = [
     "Bodenaushubmaterial",
     "Oberboden",
@@ -1552,6 +1559,13 @@
     h.geruch = qual.geruch_text;
     const vorg = berechneS2127VorgabenJs(h.menge_t, qual.beurteilungsgrundlage, h.gk95_mm, qual.max_bm_t);
     Object.assign(h, vorg);
+    // Teilmengen immer ab TM1 automatisch synchron halten (z. B. 2.500 t -> TM1..TM5)
+    if (!Array.isArray(h.teilmengen) || h.teilmengen.length !== vorg.anz_tm || h.teilmengen[0].tm_nr !== "TM1") {
+      h.teilmengen = erzeugeTeilmengenJs(1, vorg.anz_tm, h.tiefenstufe_gesamt, h.teilmengen);
+      h.bezeichnung = h.teilmengen.length > 1 ? `${h.teilmengen[0].tm_nr} bis ${h.teilmengen[h.teilmengen.length - 1].tm_nr}` : h.teilmengen[0].tm_nr;
+      synchronisiereSammelprobenJs(h, false);
+      if (aktivesProjekt.aktive_tm_idx >= h.teilmengen.length) aktivesProjekt.aktive_tm_idx = 0;
+    }
     if (!Array.isArray(h.analysen_liste) || !h.analysen_liste.length) synchronisiereSammelprobenJs(h, true);
     renderSchurfTabs();
     $("plausiWarnings").innerHTML = "";
@@ -1574,8 +1588,8 @@
     const kontPills = KONTAM_ARTEN_S2127.map((m) => `<button type="button" class="multi-pill ${(h.kontamination_arten || []).includes(m) ? "aktiv" : ""}" data-hf-pill="kontamination_arten" data-val="${escapeHtml(m)}">${escapeHtml(m)}</button>`).join("");
 
     const statusBanner = qual.ist_verunreinigt
-      ? `<div class="st-alert st-alert-warn" style="margin:10px 0; font-size:13px;">⚠️ <strong>ÖNORM S 2127 Pkt. 3.3 &amp; 4.3 – VERUNREINIGT:</strong> ${escapeHtml(qual.gruende.join(" · "))}<br/>→ Max. Beurteilungsmaßstab: <strong>200 t</strong> · <strong>max. 1.000 t je Sammelprobe</strong> (5 × 200 t)</div>`
-      : `<div class="st-alert st-alert-ok" style="margin:10px 0; font-size:13px;">✅ <strong>ÖNORM S 2127 Pkt. 3.3 &amp; 4.3 – NICHT VERUNREINIGT:</strong> anorg. ≤ 5 Vol-%, org. ≤ 1 Vol-%, keine Verunreinigung.<br/>→ Max. Beurteilungsmaßstab: <strong>500 t</strong> · <strong>max. 2.500 t je Sammelprobe</strong> (5 × 500 t)</div>`;
+      ? `<div class="st-alert st-alert-warn" style="margin:10px 0 0; font-size:13px;">⚠️ <strong>ÖNORM S 2127 Pkt. 3.3 &amp; 4.3 – VERUNREINIGT:</strong> ${escapeHtml(qual.gruende.join(" · "))}<br/>→ Max. Beurteilungsmaßstab: <strong>200 t/TM</strong> · <strong>max. 1.000 t pro Analyse (1 SP aus 5 TM)</strong></div>`
+      : `<div class="st-alert st-alert-ok" style="margin:10px 0 0; font-size:13px;">✅ <strong>ÖNORM S 2127 Pkt. 3.3 &amp; 4.3 – NICHT VERUNREINIGT:</strong> anorg. ≤ 5 Vol-%, org. ≤ 1 Vol-%, keine Verunreinigung.<br/>→ Max. Beurteilungsmaßstab: <strong>500 t/TM</strong> · <strong>max. 2.500 t pro Analyse (1 SP aus 5 TM)</strong></div>`;
 
     const tmBtns = h.teilmengen
       .map((t, idx) => {
@@ -1586,13 +1600,28 @@
       })
       .join("");
 
+    const tmListeKurz = h.teilmengen.map((t) => t.tm_nr).join(", ");
     const area = $("activeSchurfArea");
     area.innerHTML = `
       <div class="st-box">
-        <div style="font-weight:700; font-size:15px; margin-bottom:8px;">🔍 Schritt 1a: Materialqualität &amp; Verunreinigungs-Check (ÖNORM S 2127 Pkt. 3.3)</div>
+        <div style="font-weight:700; font-size:15px; margin-bottom:8px;">📐 Schritt 1a: Masse, Größtkorn &amp; Sammelproben (ÖNORM S 2127 Pkt. 4.3 &amp; 7.3.1)</div>
+        <div class="grid-4">
+          <div><label class="st-label">Kubatur [m³]:</label><input type="number" step="10" min="0" value="${h.kubatur_m3}" data-hf="kubatur_m3" /></div>
+          <div><label class="st-label">Dichte [t/m³]:</label><input type="number" step="0.1" min="0.5" max="3" value="${h.dichte_tm3}" data-hf="dichte_tm3" /></div>
+          <div><label class="st-label">Gesamtmasse [t]:</label><input type="number" step="50" min="1" value="${h.menge_t}" data-hf="menge_t" /></div>
+          <div><label class="st-label">Größtkorn GK95 [mm] (steuert Bodenart):</label><select data-hf="gk95_mm">${gkOpts}</select></div>
+        </div>
+        <div class="st-alert st-alert-info" style="margin:10px 0 0; font-size:13px;">
+          📊 <strong>${vorg.anz_tm} Teilmengen</strong> (<code>${escapeHtml(tmListeKurz)}</code>, je ca. ${vorg.bm_je_tm_t} t) · Bodenart: <strong>${escapeHtml(h.bodenart)}</strong> · mind. <strong>${vorg.anz_sammelproben} Analyse(n) / Sammelprobe(n)</strong> (max. ${vorg.max_sp_t} t je Analyse)
+          <button type="button" id="btnAutoTmJs" class="st-btn st-btn-sm" style="margin-left:8px;">🔄 Norm-Aufteilung zurücksetzen</button>
+        </div>
+      </div>
+
+      <div class="st-box" style="margin-top:10px;">
+        <div style="font-weight:700; font-size:15px; margin-bottom:8px;">🔍 Schritt 1b: Materialqualität &amp; Verunreinigungs-Check (ÖNORM S 2127 Pkt. 3.3)</div>
         <div class="grid-3">
           <div><label class="st-label">Materialart:</label><select data-hf="material_basis">${mbOpts}</select></div>
-          <div><label class="st-label">Bodenart:</label><input type="text" value="${escapeHtml(h.bodenart)}" data-hf="bodenart" /></div>
+          <div><label class="st-label">Bodenart (auto aus GK95):</label><input type="text" value="${escapeHtml(h.bodenart)}" data-hf="bodenart" /></div>
           <div><label class="st-label">Farbe:</label><input type="text" value="${escapeHtml(h.farbe)}" data-hf="farbe" /></div>
         </div>
         <div class="grid-2" style="margin-top:10px;">
@@ -1623,21 +1652,7 @@
       </div>
 
       <div class="st-box" style="margin-top:10px;">
-        <div style="font-weight:700; font-size:15px; margin-bottom:8px;">📐 Schritt 1b: Masse, Größtkorn &amp; Sammelproben (ÖNORM S 2127 Pkt. 4.3 &amp; 7.3.1)</div>
-        <div class="grid-4">
-          <div><label class="st-label">Kubatur [m³]:</label><input type="number" step="10" min="0" value="${h.kubatur_m3}" data-hf="kubatur_m3" /></div>
-          <div><label class="st-label">Dichte [t/m³]:</label><input type="number" step="0.1" min="0.5" max="3" value="${h.dichte_tm3}" data-hf="dichte_tm3" /></div>
-          <div><label class="st-label">Gesamtmasse [t]:</label><input type="number" step="50" min="1" value="${h.menge_t}" data-hf="menge_t" /></div>
-          <div><label class="st-label">Größtkorn GK95 [mm]:</label><select data-hf="gk95_mm">${gkOpts}</select></div>
-        </div>
-        <div class="st-alert st-alert-info" style="margin:10px 0 0; font-size:13px;">
-          📊 <strong>${vorg.anz_tm} Teilmengen</strong> (à ca. ${vorg.bm_je_tm_t} t) · <strong>${vorg.anz_qsp} qSP</strong> (je ≥ ${String(vorg.probemenge_qsp_kg).replace(".", ",")} kg) · mind. <strong>${vorg.anz_sammelproben} Sammelprobe(n)</strong> (max. ${vorg.max_sp_t} t je SP)
-          <button type="button" id="btnAutoTmJs" class="st-btn st-btn-sm st-btn-primary" style="margin-left:8px;">🔄 TM1..TM${vorg.anz_tm} &amp; Sammelproben berechnen</button>
-        </div>
-      </div>
-
-      <div class="st-box" style="margin-top:10px;">
-        <div style="font-weight:700; font-size:14px; margin-bottom:8px;">🪣 Schritt 1c: Teilmengen / qSP (${h.teilmengen.length} Teilmengen):</div>
+        <div style="font-weight:700; font-size:14px; margin-bottom:8px;">🪣 Schritt 1c: Teilmengen / qSP (${h.teilmengen.length} Teilmengen, ab TM1):</div>
         <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">${tmBtns}</div>
         <div class="grid-3">
           <div><label class="st-label">Tiefenstufe ${escapeHtml(tm.tm_nr)} [m]:</label><input type="text" value="${escapeHtml(tm.tiefenstufe || "")}" data-tm="tiefenstufe" /></div>
@@ -1662,6 +1677,7 @@
           renderActiveHaufen();
         } else if (f === "gk95_mm") {
           h.gk95_mm = parseInt(el.value, 10) || 63;
+          h.bodenart = bodenartAusGk95Js(h.gk95_mm);
           scheduleLocalSave();
           renderActiveHaufen();
         } else {
